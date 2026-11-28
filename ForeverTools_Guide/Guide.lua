@@ -572,7 +572,7 @@ local function pauseGuide()
     pauseRestedXP(pathState())
     if activities then activities.Stop() end
     if addon.ClearMapPoint then addon.ClearMapPoint() end
-    if addon.HideDungeonMap then addon.HideDungeonMap() end
+    addon.HideDungeonMap()
     panel:Hide()
     routeMenu:Hide()
 end
@@ -614,6 +614,7 @@ selectRoute = function(key)
 end
 
 local function resumeRoute(source)
+    addon.HideDungeonMap()
     if db.detour and InCombatLockdown and InCombatLockdown() then
         resumeAfterCombat = source
         routeMenu:Hide()
@@ -643,6 +644,7 @@ end
 local function startRoute(key, source)
     syncRestedXP()
     if restedXP and key ~= db.route then
+        addon.HideDungeonMap()
         routeMenu:Hide()
         panel:Show()
         refresh()
@@ -695,6 +697,7 @@ local function button(parent, name, width, anchor, x, y, onClick)
 end
 
 local function showRouteMenu()
+    addon.HideDungeonMap()
     for index, key in ipairs(addon.routeOrder) do
         local entry = addon.routes[key]
         local row = routeMenu.rows[index]
@@ -718,9 +721,20 @@ local function showRouteMenu()
 end
 
 local function showGuide()
+    addon.HideDungeonMap()
     routeMenu:Hide()
     panel:Show()
     refresh()
+end
+
+local function toggleDungeonMap()
+    local opened, message = addon.ToggleDungeonMap()
+    if opened then
+        panel:Hide()
+        routeMenu:Hide()
+    elseif message then
+        print("Forever Tools: " .. message)
+    end
 end
 
 local function makePanel()
@@ -751,7 +765,7 @@ local function makePanel()
             activities.Shared(db.route, order[progress.index] or progress.index)
         end
     end)
-    button(panel, "Карта данжа", 112, "BOTTOMLEFT", 430, 46, function() addon.ToggleDungeonMap(db) end)
+    button(panel, "Карта данжа", 112, "BOTTOMLEFT", 430, 46, toggleDungeonMap)
     panel.previous = button(panel, "Назад", 92, "BOTTOMLEFT", 18, 18, function()
         if db.detour or restedXP then return end
         cancelPlanning()
@@ -938,7 +952,7 @@ local function makeMinimapButton()
         if mouseButton == "RightButton" then
             pauseGuide()
         elseif mouseButton == "MiddleButton" then
-            addon.ToggleDungeonMap(db)
+            toggleDungeonMap()
         else
             toggleRouteMenu()
         end
@@ -1045,7 +1059,7 @@ end)
 
 SLASH_FOREVERTOOLSDUNGEONMAP1 = "/ftmap"
 SlashCmdList.FOREVERTOOLSDUNGEONMAP = function()
-    if db then addon.ToggleDungeonMap(db) end
+    if db then toggleDungeonMap() end
 end
 SLASH_FOREVERTOOLSGUIDE1 = "/ftguide"
 SlashCmdList.FOREVERTOOLSGUIDE = function(input)
