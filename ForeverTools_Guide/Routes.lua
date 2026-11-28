@@ -3,16 +3,16 @@
 local _, addon = ...
 local maps = addon.mapIDs
 
--- Координаты первого пробного маршрута взяты из уже работающего пакета
--- ForeverTools_Alcaz. Отдельные шаги и время поездок ещё нужно проверить в игре.
--- Shortest Path Forever принимает uiMapID и координаты в диапазоне 0–1.
+-- Сбор до входа взят из нашего пакета ForeverTools_Alcaz.
+-- Источники для прохождения и сдачи приведены в README.md.
 addon.routes = addon.routes or {}
 addon.routeOrder = addon.routeOrder or {}
 addon.routeOrder[#addon.routeOrder + 1] = "alcaz"
 addon.routes.alcaz = {
-        title = "Тюрьма Алькац: задания до входа",
+        title = "48–53 Тюрьма Алькац",
         faction = "Alliance",
         minLevel = 48,
+        visits = { [24] = 25 },
         steps = {
             { action = "accept", questID = 96772, map = maps["Alterac Mountains"], x = .156, y = .736,
               title = "Дневник дракона", note = "Возьмите задание у Лан'далока в Даларане." },
@@ -26,7 +26,7 @@ addon.routes.alcaz = {
               title = "Следи за собой", note = "Салли переместится к кладбищу за городом." },
             { action = "accept", questID = 95198, map = maps["Dustwallow Marsh"], x = .634, y = .424,
               title = "Возвращение короля?", note = "Возьмите задание у Салли." },
-            { action = "complete", questID = 95198, map = maps["Dustwallow Marsh"], x = .6627, y = .4904,
+            { action = "complete", questID = 95198, objective = 1, map = maps["Dustwallow Marsh"], x = .6627, y = .4904,
               title = "Возвращение короля?", note = "Используйте маскировку в башне и подслушайте разговор. Не подходите близко к Джайне." },
             { action = "turnin", questID = 95198, map = maps["Dustwallow Marsh"], x = .634, y = .424,
               title = "Возвращение короля?", note = "Вернитесь к Салли у кладбища." },
@@ -34,5 +34,39 @@ addon.routes.alcaz = {
               title = "Мокрое дело", note = "Возьмите первое задание для подземелья." },
             { action = "accept", questID = 95262, map = maps["Dustwallow Marsh"], x = .634, y = .424,
               title = "Тайная тюрьма", note = "Перед входом проверьте в журнале также «Дневник дракона» и «Мокрое дело»." },
+            { action = "info", map = maps["Dustwallow Marsh"], x = .746, y = .146,
+              title = "Вход в Тюрьму Алькац", note = "На острове спуститесь в подвал крепости. Попросите группу оставить Дознавателя в живых до получения задания у Коннери." },
+            { action = "complete", questID = 96381,
+              title = "Мокрое дело", note = "По пути убейте 15 солдат и 8 зачаровывательниц Страшаз и заберите голову Ка'засс." },
+            { action = "complete", questID = 96772,
+              title = "Дневник дракона", note = "После победы над последним боссом заберите дневник." },
+            { action = "complete", questID = 95262,
+              title = "Тайная тюрьма", note = "После победы над последним боссом выясните судьбу Вариана. Осмотрите записку у места боя." },
+            { action = "turnin", questID = 95262,
+              title = "Тайная тюрьма", note = "Завершите задание внутри тюрьмы. Проверьте, предлагает ли записка продолжение." },
+            { action = "accept", questID = 95263,
+              title = "Мрачные новости", note = "Возьмите продолжение внутри тюрьмы, прежде чем возвращаться к Салли." },
+            { action = "accept", questID = 96335,
+              title = "Человек в железных цепях", note = "Возьмите задание у Коннери после последнего босса, пока Дознаватель жив. Если он уже убит, этот шаг требует нового захода." },
+            { action = "complete", questID = 96335,
+              title = "Человек в железных цепях", note = "Когда все желающие взяли задание, вернитесь к Дознавателю и заберите ключ от оков." },
+            { action = "turnin", questID = 96335,
+              title = "Человек в железных цепях", note = "Сразу вернитесь к Коннери и сдайте задание." },
+            { action = "accept", questID = 96337,
+              title = "Ценнее золота", note = "Сразу возьмите продолжение у Коннери." },
+            { action = "turnin", questID = 96381, map = maps["Dustwallow Marsh"], x = .634, y = .424,
+              title = "Мокрое дело", note = "Выйдите из тюрьмы и вернитесь к Салли у кладбища Терамора." },
+            { action = "turnin", questID = 95263, map = maps["Dustwallow Marsh"], x = .634, y = .424,
+              title = "Мрачные новости", note = "Передайте новости Салли у кладбища." },
+            { action = "accept", questID = 95264, map = maps["Dustwallow Marsh"], x = .634, y = .424,
+              title = "Шоу должен знать", note = "Проверьте продолжение у Салли после «Мрачных новостей»." },
+            { action = "turnin", questID = 96772, map = maps["Alterac Mountains"], x = .156, y = .736,
+              title = "Дневник дракона", note = "Отнесите дневник Лан'далоку в Даларане." },
+            { action = "turnin", questID = 95264, map = maps["Stormwind City"], x = .783, y = .708,
+              title = "Шоу должен знать", note = "Сообщите новости Матиасу Шоу в Старом городе Штормграда." },
+            { action = "complete", questID = 96337, map = maps["Westfall"], x = .43, y = .68,
+              title = "Ценнее золота", note = "В Западном Крае зайдите в трактир Луноречья и осмотрите половицу на верхнем этаже." },
+            { action = "turnin", questID = 96337, map = maps["Westfall"], x = .43, y = .68,
+              title = "Ценнее золота", note = "Завершите задание у сундука Коннери." },
         },
 }
