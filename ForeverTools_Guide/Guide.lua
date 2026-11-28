@@ -85,11 +85,7 @@ function addon.SamePlace(a, b)
 end
 
 local function pathAPI()
-    local api = ShortestPathForever and ShortestPathForever.API
-    if not api or (api.version ~= 1 and api.version ~= 2) or type(api.Navigate) ~= "function" then
-        return nil
-    end
-    return api
+    return addon.Travel
 end
 
 local function clearNavigation(ownedJourney)
@@ -301,7 +297,7 @@ local function navigate(step, target, state, force)
     end
     local api = pathAPI()
     if not api then
-        navigationMessage = "Для пути установите Shortest Path Forever."
+        navigationMessage = "Навигация пока недоступна."
         return
     end
     local action = target.action or step.action
@@ -318,9 +314,9 @@ local function navigate(step, target, state, force)
         destinationTitle = title
         if state and state.owner == OWNER then
             if state.failure then
-                navigationMessage = "Shortest Path не нашёл путь. Проверьте карту или обновите путь."
+                navigationMessage = "Путь недоступен. Проверьте карту или обновите путь."
             elseif state.blocked or state.pending or state.settling then
-                navigationMessage = "Shortest Path уточняет путь."
+                navigationMessage = "Уточняем путь."
             else
                 navigationMessage = "Путь построен."
             end
@@ -338,7 +334,7 @@ local function navigate(step, target, state, force)
     end
     if ok then
         destination, destinationTitle = target, title
-        navigationMessage = "Путь передан Shortest Path."
+        navigationMessage = "Путь построен."
     else
         clearNavigation()
         navigationMessage = "Путь пока недоступен. Обновите его после боя или загрузки карты."
@@ -508,7 +504,7 @@ refresh = function(force)
         cancelPlanning()
         destination, destinationTitle = nil, nil
         db.enabled = false
-        pauseMessage = "Маршрут на паузе: Shortest Path ведёт другую цель. Нажмите «Вернуться»."
+        pauseMessage = "Маршрут на паузе: активна другая цель. Нажмите «Вернуться»."
     end
     if db.enabled and not progress.manual and not restedXP then
         while not stopPlanning and currentStep() do
@@ -536,7 +532,7 @@ refresh = function(force)
     if db.enabled then
         if followsRestedXP then
             clearNavigation()
-            navigationMessage = "Путь к шагу RestedXP ведёт Shortest Path."
+            navigationMessage = "Активен другой путь к текущему шагу."
         elseif stopPlanning then
             navigationMessage = "Подбираем порядок ближайших остановок…"
         else
@@ -728,7 +724,7 @@ local function showGuide()
 end
 
 local function toggleDungeonMap()
-    local opened, message = addon.ToggleDungeonMap()
+    local opened, message = addon.ToggleDungeonMap(db.route)
     if opened then
         panel:Hide()
         routeMenu:Hide()

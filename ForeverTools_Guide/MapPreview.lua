@@ -58,14 +58,8 @@ function addon.ShowMapPoint(point)
         return false, "Карта мира пока недоступна."
     end
     hideMarker()
-    if ForeverCore and type(ForeverCore.Open) == "function" and ShortestPathForever then
-        if not ForeverCore.Open("ShortestPathForever", point.map) then
-            return false, "Клиент не открыл эту карту."
-        end
-    else
-        if not map:IsShown() then ShowUIPanel(map) end
-        map:SetMapID(point.map)
-    end
+    if not map:IsShown() then ShowUIPanel(map) end
+    map:SetMapID(point.map)
     if not map:IsShown() or map:GetMapID() ~= point.map then
         return false, "Клиент не открыл эту карту."
     end
