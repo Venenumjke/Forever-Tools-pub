@@ -564,23 +564,49 @@ local function toggleRouteMenu()
     end
 end
 
-local function showRestedXPMap()
+local function showRestedXPMap(button)
     if not addon.ShowRestedXPPoint then return end
     local ok, message = addon.ShowRestedXPPoint()
-    if not ok then print("Forever Tools: " .. message) end
+    if not ok then
+        if button and UIErrorsFrame then
+            UIErrorsFrame:AddMessage(message, 1, .82, .2)
+        else
+            print("Forever Tools: " .. message)
+        end
+    end
 end
 
 local function makeRestedXPMapButton()
     if not RXPFrame or not addon.ShowRestedXPPoint then return end
     local themed = RXPV2GuideWindow and RXPV2GuideWindow.frame
-    local anchor = themed and themed:IsShown() and themed or RXPFrame
+    local anchor = themed and themed:IsShown() and themed or RXPFrame.CurrentStepFrame or RXPFrame
     local control = _G.ForeverToolsGuideRestedXPMap
     if not control then
-        control = CreateFrame("Button", "ForeverToolsGuideRestedXPMap", anchor, "UIPanelButtonTemplate")
-        control:SetSize(140, 22)
+        control = CreateFrame("Button", "ForeverToolsGuideRestedXPMap", anchor)
+        control:SetSize(20, 20)
         control:SetFrameStrata("MEDIUM")
         control:SetClampedToScreen(true)
-        control:SetText("Показать на карте")
+        local background = control:CreateTexture(nil, "BACKGROUND")
+        background:SetAllPoints()
+        background:SetColorTexture(.09, .14, .23, .85)
+        local icon = control:CreateTexture(nil, "ARTWORK")
+        icon:SetPoint("TOPLEFT", 2, -2)
+        icon:SetPoint("BOTTOMRIGHT", -2, 2)
+        icon:SetTexture("Interface\\Icons\\INV_Misc_Map_01")
+        icon:SetTexCoord(.08, .92, .08, .92)
+        icon:SetVertexColor(.72, .83, .96)
+        control:SetScript("OnEnter", function(self)
+            icon:SetVertexColor(1, 1, 1)
+            if GameTooltip then
+                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                GameTooltip:SetText("Показать текущий шаг на карте")
+                GameTooltip:Show()
+            end
+        end)
+        control:SetScript("OnLeave", function()
+            icon:SetVertexColor(.72, .83, .96)
+            if GameTooltip then GameTooltip:Hide() end
+        end)
         control:SetScript("OnClick", showRestedXPMap)
     elseif control.anchor == anchor then
         return
@@ -589,7 +615,7 @@ local function makeRestedXPMapButton()
     end
     control.anchor = anchor
     control:ClearAllPoints()
-    control:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 6, 0)
+    control:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 4, -1)
 end
 
 local function sharedTarget(goal, state)

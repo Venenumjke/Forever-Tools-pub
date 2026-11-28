@@ -73,12 +73,47 @@ function addon.ShowMapPoint(point)
     return true
 end
 
-function addon.ShowRestedXPPoint()
-    local api = ShortestPathForever and ShortestPathForever.API
-    local journey = api and (api.version == 1 or api.version == 2) and
-        type(api.Journey) == "function" and api.Journey()
-    if not journey or journey.owner ~= "RestedXP" then
-        return false, "Сделайте шаг RestedXP текущим и включите его сопровождение в /path."
+-- RXPGuides 4.11 exports the displayed steps on RXPFrame. Read the main
+-- active card, even when its arrow is unavailable or another route owns SPF.
+local function currentRestedXPStep()
+    local steps = RXPFrame and RXPFrame.activeSteps
+    if type(steps) ~= "table" then return end
+    for index = #steps, 1, -1 do
+        local step = steps[index]
+        if type(step) == "table" and step.active and not step.sticky and not step.tip and
+           type(step.index) == "number" then
+            return step
+        end
     end
-    return addon.ShowMapPoint(journey.goal)
+end
+
+local function restedXPPoint(element)
+    if type(element) ~= "table" or element.skip then return end
+    local map, x, y = element.zone, element.x, element.y
+    if type(map) ~= "number" or map <= 0 or map % 1 ~= 0 or
+       type(x) ~= "number" or type(y) ~= "number" or
+       not (x >= 0 and x <= 100 and y >= 0 and y <= 100) or (x == 0 and y == 0) then
+        return
+    end
+    return { map = map, x = x / 100, y = y / 100 }
+end
+
+function addon.ShowRestedXPPoint()
+    local step = currentRestedXPStep()
+    if not step then return false, "Откройте текущий шаг RestedXP." end
+    local arrow = RXPG_ARROW and RXPG_ARROW.element
+    if type(arrow) == "table" and arrow.step == step then
+        local point = restedXPPoint(arrow)
+        if point then return addon.ShowMapPoint(point) end
+    end
+    local firstPoint
+    for _, element in ipairs(type(step.elements) == "table" and step.elements or {}) do
+        local point = restedXPPoint(element)
+        if point then
+            if element.tag == "goto" and not element.lowPrio then return addon.ShowMapPoint(point) end
+            firstPoint = firstPoint or point
+        end
+    end
+    if firstPoint then return addon.ShowMapPoint(firstPoint) end
+    return false, "У текущего шага RestedXP нет точки на карте."
 end
