@@ -204,8 +204,8 @@ local function bearing(from, target)
     local atan2 = math.atan2
     if type(heading) ~= "number" or not atan2 then return "" end
     local angle = atan2(target.west - from.west, target.north - from.north) - heading
-    local directions = {"↑", "↖", "←", "↙", "↓", "↘", "→", "↗"}
-    return directions[math.floor(angle / (math.pi / 4) + .5) % 8 + 1] .. " "
+    local directions = {"Прямо", "Левее", "Влево", "Назад налево", "Назад", "Назад направо", "Вправо", "Правее"}
+    return directions[math.floor(angle / (math.pi / 4) + .5) % 8 + 1] .. ": "
 end
 
 local function updateTracker()
@@ -239,7 +239,7 @@ local function updateTracker()
     elseif leg.mode == "boat" then
         hint = "Корабль до: " .. leg.to.name
     elseif yards then
-        hint = bearing(place, leg.to) .. (leg.to.name or active.title) .. (" · %d ярд."):format(math.floor(yards + .5))
+        hint = bearing(place, leg.to) .. (leg.to.name or active.title) .. ("  (%d ярд.)"):format(math.floor(yards + .5))
     else
         hint = "Ориентир: " .. (leg.to.name or active.title)
     end

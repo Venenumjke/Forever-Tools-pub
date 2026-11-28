@@ -2,7 +2,7 @@
 -- Copyright (C) 2026 Venenumjke
 local _, addon = ...
 local WIDTH, HEIGHT = 606, 414
-local window, map, dungeon, selected, following
+local window, map, dungeon, selected, following, leavePage
 local marking, manual, displayedArea
 local routeMaps = {
     SunkenTemple = {109}, BlackrockDepths = {230}, BlackmawHold = {2974},
@@ -188,7 +188,7 @@ local function redraw(focusPlayer)
     local id, instanceName = instance()
     if dungeon and id ~= dungeon then
         manual = nil
-        window:Hide()
+        leavePage(window)
         return
     end
     local uiMap = C_Map and call(C_Map.GetBestMapForUnit, "player")
@@ -247,61 +247,34 @@ local function redraw(focusPlayer)
     window.status:SetText(areaText(location))
 end
 
-local function makeWindow()
-    local frame = CreateFrame("Frame", "ForeverToolsDungeonMap", UIParent, "BackdropTemplate")
-    frame:SetSize(646, 522)
-    frame:SetPoint("CENTER")
-    frame:SetFrameStrata("DIALOG")
-    frame:SetClampedToScreen(true)
-    frame:SetMovable(true)
-    frame:EnableMouse(true)
-    frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", frame.StartMoving)
-    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
-    frame:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8X8",
-        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-        edgeSize = 16,
-        insets = { left = 5, right = 5, top = 5, bottom = 5 },
-    })
-    frame:SetBackdropColor(.07, .09, .10, .98)
-    local close = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
-    close:SetPoint("TOPRIGHT", -8, -8)
-    if UISpecialFrames then table.insert(UISpecialFrames, frame:GetName()) end
+local function makeMapPage(makePage, button)
+    local frame = makePage("ForeverToolsDungeonMap", 490, "Forever Tools / Карта данжа")
 
     local function label(font, anchor, x, y)
         local text = frame:CreateFontString(nil, "OVERLAY", font)
         text:SetPoint(anchor, x, y)
         return text
     end
-    frame.title = label("GameFontNormalLarge", "TOPLEFT", 20, -17)
-    frame.floor = label("GameFontHighlight", "TOPLEFT", 20, -49)
+    frame.title = label("GameFontNormalLarge", "TOPLEFT", 20, -10)
+    frame.floor = label("GameFontHighlightSmall", "TOPLEFT", 20, -34)
     frame.status = label("GameFontHighlightSmall", "BOTTOMLEFT", 20, 17)
     frame.status:SetWidth(WIDTH)
     frame.status:SetJustifyH("LEFT")
 
-    local function button(text, x, width, action)
-        local control = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-        control:SetSize(width, 23)
-        control:SetPoint("TOPRIGHT", x, -43)
-        control:SetText(text)
-        control:SetScript("OnClick", action)
-        return control
-    end
-    frame.previous = button("<", -164, 30, function()
+    frame.previous = button(frame, "<", 30, "TOPRIGHT", -164, -13, function()
         selected, following = selected - 1, false
         redraw()
     end)
-    frame.next = button(">", -130, 30, function()
+    frame.next = button(frame, ">", 30, "TOPRIGHT", -130, -13, function()
         selected, following = selected + 1, false
         redraw()
     end)
-    frame.follow = button("К себе", -20, 104, function()
+    frame.follow = button(frame, "К себе", 104, "TOPRIGHT", -20, -13, function()
         redraw(true)
     end)
 
     local canvas = CreateFrame("Frame", nil, frame)
-    canvas:SetPoint("TOPLEFT", 20, -76)
+    canvas:SetPoint("TOPLEFT", 20, -52)
     canvas:SetSize(WIDTH, HEIGHT)
     canvas:SetClipsChildren(true)
     local shade = canvas:CreateTexture(nil, "BACKGROUND")
@@ -359,13 +332,10 @@ local function makeWindow()
     return frame
 end
 
-function addon.HideDungeonMap()
-    if window then window:Hide() end
-end
-
-function addon.ToggleDungeonMap(routeKey)
+function addon.ToggleDungeonMap(routeKey, makePage, openPage, closePage, button)
+    leavePage = closePage
     if window and window:IsShown() then
-        addon.HideDungeonMap()
+        leavePage(window)
         return false
     end
     local id, name = instance()
@@ -374,14 +344,14 @@ function addon.ToggleDungeonMap(routeKey)
     local art = id and (addon.dungeonArt[id] or clientDungeon(uiMap)) or
         (not id and saved and addon.dungeonArt[saved[1]])
     if not art or not art.floors[1] then return false, "Для этого подземелья ещё нет плана." end
-    window = window or makeWindow()
+    window = window or makeMapPage(makePage, button)
     if dungeon ~= id then manual = nil end
     map, dungeon = art, id
     selected = saved and (not id or saved[1] == id) and saved[2] or 1
     following, marking = true, false
     window.title:SetText(art.name or name or "Карта подземелья")
     redraw()
-    window:Show()
+    openPage(window)
     return true
 end
 

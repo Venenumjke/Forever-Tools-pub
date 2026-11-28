@@ -9,6 +9,9 @@ local progress
 local order
 local panel
 local routeMenu
+local shell, currentPage
+local pages = {}
+local openPage, closeWindow
 local activities
 local mapTarget
 local destination
@@ -483,6 +486,11 @@ local function setRestedXPShown(shown)
     return profile.showEnabled == shown, true
 end
 
+local function restedXPVisible()
+    local profile = RXP and RXP.settings and RXP.settings.profile
+    return profile and profile.showEnabled == true
+end
+
 local function pauseRestedXP(state)
     if matchingRestedXPRoute() ~= db.route then return end
     local hidden, changed = setRestedXPShown(false)
@@ -498,8 +506,9 @@ refresh = function(force)
     if not db.detour then syncRestedXP() end
     local state = pathState()
     if db.detour then pauseRestedXP(state) end
-    local followsRestedXP = restedXP and state and state.owner == RESTED_XP
-    local otherRoute = state and (state.busy or state.owner) and state.owner ~= OWNER and not followsRestedXP
+    local restedOwnsPath = restedXP and state and state.owner == RESTED_XP
+    local followsRestedXP = restedXP and (restedXPVisible() or restedOwnsPath)
+    local otherRoute = state and (state.busy or state.owner) and state.owner ~= OWNER and not restedOwnsPath
     if db.enabled and otherRoute and not force then
         cancelPlanning()
         destination, destinationTitle = nil, nil
@@ -532,7 +541,7 @@ refresh = function(force)
     if db.enabled then
         if followsRestedXP then
             clearNavigation()
-            navigationMessage = "Активен другой путь к текущему шагу."
+            navigationMessage = "К текущему шагу ведёт RestedXP."
         elseif stopPlanning then
             navigationMessage = "Подбираем порядок ближайших остановок…"
         else
@@ -565,12 +574,10 @@ local function pauseGuide()
     db.detour = true
     resumeAfterCombat = nil
     suspendGuide()
-    pauseRestedXP(pathState())
     if activities then activities.Stop() end
+    pauseRestedXP(pathState())
     if addon.ClearMapPoint then addon.ClearMapPoint() end
-    addon.HideDungeonMap()
-    panel:Hide()
-    routeMenu:Hide()
+    closeWindow()
 end
 
 selectRoute = function(key)
@@ -610,11 +617,9 @@ selectRoute = function(key)
 end
 
 local function resumeRoute(source)
-    addon.HideDungeonMap()
     if db.detour and InCombatLockdown and InCombatLockdown() then
         resumeAfterCombat = source
-        routeMenu:Hide()
-        panel:Show()
+        openPage(panel)
         pauseMessage = "Маршрут продолжится после боя."
         refresh()
         return
@@ -632,17 +637,15 @@ local function resumeRoute(source)
     if not restedXP and progress.planned[progress.index] == true then progress.planned[progress.index] = nil end
     pauseMessage = nil
     refreshSource = source
-    routeMenu:Hide()
-    panel:Show()
+    if source == "menu_route" then pages = {routeMenu} end
+    openPage(panel)
     refresh(true)
 end
 
 local function startRoute(key, source)
     syncRestedXP()
     if restedXP and key ~= db.route then
-        addon.HideDungeonMap()
-        routeMenu:Hide()
-        panel:Show()
+        openPage(panel)
         refresh()
         panel.status:SetText("Выберите другой маршрут в RestedXP.")
         return
@@ -653,27 +656,7 @@ local function startRoute(key, source)
     resumeRoute(source)
 end
 
-local function makeWindow(name, height)
-    local frame = CreateFrame("Frame", name, UIParent, "BackdropTemplate")
-    frame:SetSize(560, height)
-    frame:SetPoint("CENTER")
-    frame:SetFrameStrata("DIALOG")
-    frame:SetClampedToScreen(true)
-    frame:SetMovable(true)
-    frame:EnableMouse(true)
-    frame:RegisterForDrag("LeftButton")
-    frame:SetScript("OnDragStart", frame.StartMoving)
-    frame:SetScript("OnDragStop", frame.StopMovingOrSizing)
-    frame:SetBackdrop({
-        bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
-        edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
-        edgeSize = 16,
-        insets = { left = 5, right = 5, top = 5, bottom = 5 },
-    })
-
-    frame:Hide()
-    return frame
-end
+local WINDOW_WIDTH, HEADER_HEIGHT = 646, 46
 
 local function label(parent, font, width, x, y)
     local text = parent:CreateFontString(nil, "OVERLAY", font)
@@ -683,17 +666,128 @@ local function label(parent, font, width, x, y)
     return text
 end
 
-local function button(parent, name, width, anchor, x, y, onClick)
-    local control = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
-    control:SetSize(width, 24)
+local function button(parent, name, width, anchor, x, y, onClick, primary)
+    local control = CreateFrame("Button", nil, parent, "BackdropTemplate")
+    control:SetSize(width, 25)
     control:SetPoint(anchor, parent, anchor, x, y)
+    control:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    local function paint(self, hover)
+        local enabled = self:IsEnabled()
+        if not enabled then
+            self:SetBackdropColor(.10, .11, .12, 1)
+            self:SetBackdropBorderColor(.20, .21, .22, 1)
+        elseif primary then
+            self:SetBackdropColor(hover and .36 or .26, hover and .27 or .19, .11, 1)
+            self:SetBackdropBorderColor(.64, .46, .22, 1)
+        else
+            self:SetBackdropColor(hover and .20 or .13, hover and .19 or .14, hover and .18 or .15, 1)
+            self:SetBackdropBorderColor(.36, .34, .30, 1)
+        end
+    end
+    control:SetNormalFontObject(GameFontHighlightSmall)
+    control:SetDisabledFontObject(GameFontDisableSmall)
+    control:SetHighlightFontObject(GameFontNormalSmall)
     control:SetText(name)
     control:SetScript("OnClick", onClick)
+    control:SetScript("OnEnter", function(self) paint(self, true) end)
+    control:SetScript("OnLeave", function(self) paint(self, false) end)
+    control:SetScript("OnEnable", function(self) paint(self, self:IsMouseOver()) end)
+    control:SetScript("OnDisable", function(self) paint(self, false) end)
+    paint(control, false)
     return control
 end
 
-local function showRouteMenu()
-    addon.HideDungeonMap()
+local function showPage(page)
+    if currentPage == page then return end
+    if currentPage then currentPage:Hide() end
+    currentPage = page
+    shell:SetSize(WINDOW_WIDTH, page.contentHeight + HEADER_HEIGHT)
+    shell.title:SetText(page.titleText)
+    local canGoBack = #pages > 1
+    shell.back:SetEnabled(canGoBack)
+    if canGoBack then shell.back:Show() else shell.back:Hide() end
+    shell.title:ClearAllPoints()
+    shell.title:SetPoint("TOPLEFT", canGoBack and 109 or 18, -16)
+    if page.refresh then page.refresh() end
+    page:Show()
+    shell:Show()
+end
+
+local function backPage()
+    if #pages < 2 then return end
+    pages[#pages] = nil
+    showPage(pages[#pages])
+end
+
+openPage = function(page)
+    for index, existing in ipairs(pages) do
+        if existing == page then
+            for offset = #pages, index + 1, -1 do pages[offset] = nil end
+            showPage(page)
+            return
+        end
+    end
+    pages[#pages + 1] = page
+    showPage(page)
+end
+
+closeWindow = function()
+    shell:Hide()
+end
+
+local function makeShell()
+    shell = CreateFrame("Frame", "ForeverToolsWindow", UIParent, "BackdropTemplate")
+    shell:SetPoint("TOP", UIParent, "TOP", 0, -126)
+    shell:SetFrameStrata("DIALOG")
+    shell:SetClampedToScreen(true)
+    shell:SetMovable(true)
+    shell:EnableMouse(true)
+    shell:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+    shell:SetBackdropColor(.065, .07, .08, .98)
+    shell:SetBackdropBorderColor(.39, .34, .25, 1)
+    shell:SetScript("OnHide", function()
+        if currentPage then currentPage:Hide() end
+        currentPage, pages = nil, {}
+    end)
+    if UISpecialFrames then table.insert(UISpecialFrames, "ForeverToolsWindow") end
+
+    local header = CreateFrame("Frame", nil, shell)
+    header:SetPoint("TOPLEFT", 1, -1)
+    header:SetPoint("TOPRIGHT", -1, -1)
+    header:SetHeight(HEADER_HEIGHT - 1)
+    header:EnableMouse(true)
+    header:RegisterForDrag("LeftButton")
+    header:SetScript("OnDragStart", function() shell:StartMoving() end)
+    header:SetScript("OnDragStop", function() shell:StopMovingOrSizing() end)
+    local background = header:CreateTexture(nil, "BACKGROUND")
+    background:SetAllPoints()
+    background:SetColorTexture(.115, .109, .093, 1)
+    local rule = header:CreateTexture(nil, "BORDER")
+    rule:SetPoint("BOTTOMLEFT")
+    rule:SetPoint("BOTTOMRIGHT")
+    rule:SetHeight(1)
+    rule:SetColorTexture(.35, .30, .22, 1)
+    shell.back = button(header, "Назад", 78, "LEFT", 15, 0, backPage)
+    shell.title = label(header, "GameFontNormal", 482, 109, -16)
+    local close = CreateFrame("Button", nil, header, "UIPanelCloseButton")
+    close:SetPoint("RIGHT", -8, 0)
+    close:SetScript("OnClick", closeWindow)
+    shell.close = close
+    shell:Hide()
+end
+
+local function makePage(name, height, title)
+    local frame = CreateFrame("Frame", name, shell)
+    frame:SetSize(WINDOW_WIDTH, height)
+    frame:SetPoint("TOPLEFT", shell, "TOPLEFT", 0, -HEADER_HEIGHT)
+    frame.contentHeight, frame.titleText = height, title
+    frame:Hide()
+    return frame
+end
+
+local function updateRouteMenu()
     for index, key in ipairs(addon.routeOrder) do
         local entry = addon.routes[key]
         local row = routeMenu.rows[index]
@@ -712,40 +806,40 @@ local function showRouteMenu()
         end
         row.select:SetText(done and "Открыть" or (started and "Продолжить" or "Начать"))
     end
-    panel:Hide()
-    routeMenu:Show()
+end
+
+local function showRouteMenu()
+    if currentPage == routeMenu then updateRouteMenu() end
+    openPage(routeMenu)
 end
 
 local function showGuide()
-    addon.HideDungeonMap()
-    routeMenu:Hide()
-    panel:Show()
+    openPage(panel)
     refresh()
 end
 
 local function toggleDungeonMap()
-    local opened, message = addon.ToggleDungeonMap(db.route)
-    if opened then
-        panel:Hide()
-        routeMenu:Hide()
-    elseif message then
-        print("Forever Tools: " .. message)
-    end
+    local _, message = addon.ToggleDungeonMap(db.route, makePage, openPage, function(page)
+        if currentPage ~= page then return end
+        if #pages > 1 then backPage() else closeWindow() end
+    end, button)
+    if message then print("Forever Tools: " .. message) end
 end
 
 local function makePanel()
-    panel = makeWindow("ForeverToolsGuideFrame", 324)
-    panel.title = label(panel, "GameFontNormalLarge", 414, 18, -15)
-    panel.progress = label(panel, "GameFontHighlightSmall", 524, 18, -42)
-    panel.heading = label(panel, "GameFontNormal", 524, 18, -64)
-    panel.action = label(panel, "GameFontHighlight", 524, 18, -85)
-    panel.note = label(panel, "GameFontHighlightSmall", 524, 18, -111)
-    panel.objective = label(panel, "GameFontHighlight", 524, 18, -160)
+    panel = makePage("ForeverToolsGuideFrame", 324, "Forever Tools / Текущий шаг")
+    panel.title = label(panel, "GameFontNormalLarge", 500, 18, -16)
+    panel.progress = label(panel, "GameFontHighlightSmall", 610, 18, -43)
+    panel.progress:SetTextColor(.70, .71, .73)
+    panel.heading = label(panel, "GameFontNormal", 610, 18, -66)
+    panel.action = label(panel, "GameFontHighlight", 610, 18, -88)
+    panel.note = label(panel, "GameFontHighlightSmall", 610, 18, -113)
+    panel.objective = label(panel, "GameFontHighlight", 610, 18, -160)
     panel.objective:SetTextColor(.65, 1, .68)
-    panel.landmark = label(panel, "GameFontNormalSmall", 524, 18, -186)
+    panel.landmark = label(panel, "GameFontNormalSmall", 610, 18, -186)
     panel.status = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     panel.status:SetPoint("BOTTOMLEFT", 18, 80)
-    panel.status:SetWidth(524)
+    panel.status:SetWidth(610)
     panel.status:SetJustifyH("LEFT")
 
     button(panel, "Маршруты", 104, "TOPRIGHT", -18, -12, showRouteMenu)
@@ -761,8 +855,8 @@ local function makePanel()
             activities.Shared(db.route, order[progress.index] or progress.index)
         end
     end)
-    button(panel, "Карта данжа", 112, "BOTTOMLEFT", 430, 46, toggleDungeonMap)
-    panel.previous = button(panel, "Назад", 92, "BOTTOMLEFT", 18, 18, function()
+    button(panel, "Карта данжа", 120, "BOTTOMRIGHT", -18, 46, toggleDungeonMap)
+    panel.previous = button(panel, "Пред. шаг", 92, "BOTTOMLEFT", 18, 18, function()
         if db.detour or restedXP then return end
         cancelPlanning()
         progress.index = math.max(1, progress.index - 1)
@@ -777,25 +871,30 @@ local function makePanel()
         progress.manual = false
         refreshSource = "manual_next"
         refresh()
-    end)
+    end, true)
     panel.navigate = button(panel, "Вернуться", 120, "BOTTOMLEFT", 214, 18, function()
         resumeRoute("manual_return")
-    end)
-    panel.pause = button(panel, "Отойти", 92, "BOTTOMLEFT", 340, 18, pauseGuide)
-    button(panel, "Закрыть", 92, "BOTTOMLEFT", 438, 18, function() panel:Hide() end)
+    end, true)
+    panel.pause = button(panel, "Отойти", 92, "BOTTOMRIGHT", -18, 18, pauseGuide)
 end
 
 local function makeRouteMenu()
-    routeMenu = makeWindow("ForeverToolsGuideRouteMenu", 60 + #addon.routeOrder * 27)
+    routeMenu = makePage("ForeverToolsGuideRouteMenu", 53 + #addon.routeOrder * 27, "Forever Tools / Маршруты")
     routeMenu.rows = {}
-    label(routeMenu, "GameFontNormalLarge", 300, 18, -17):SetText("Forever Tools · Маршруты")
-    button(routeMenu, "К шагу", 86, "TOPRIGHT", -112, -12, showGuide)
-    button(routeMenu, "Закрыть", 86, "TOPRIGHT", -18, -12, function() routeMenu:Hide() end)
+    routeMenu.refresh = updateRouteMenu
+    button(routeMenu, "К шагу", 106, "TOPRIGHT", -18, -10, showGuide)
     for index, key in ipairs(addon.routeOrder) do
         local y = -48 - (index - 1) * 27
-        label(routeMenu, "GameFontHighlight", 332, 18, y - 4):SetText(addon.routes[key].title)
+        if index % 2 == 1 then
+            local row = routeMenu:CreateTexture(nil, "BACKGROUND")
+            row:SetPoint("TOPLEFT", 12, y + 1)
+            row:SetPoint("TOPRIGHT", -12, y + 1)
+            row:SetHeight(27)
+            row:SetColorTexture(.15, .15, .16, .38)
+        end
+        label(routeMenu, "GameFontHighlight", 400, 20, y - 4):SetText(addon.routes[key].title)
         routeMenu.rows[index] = {
-            progress = label(routeMenu, "GameFontHighlightSmall", 72, 352, y - 5),
+            progress = label(routeMenu, "GameFontHighlightSmall", 92, 399, y - 5),
             select = button(routeMenu, "Начать", 114, "TOPRIGHT", -18, y, function()
                 startRoute(key, "menu_route")
             end),
@@ -804,9 +903,8 @@ local function makeRouteMenu()
 end
 
 local function togglePanel()
-    if panel:IsShown() or routeMenu:IsShown() then
-        panel:Hide()
-        routeMenu:Hide()
+    if shell:IsShown() then
+        closeWindow()
     else
         showGuide()
     end
@@ -814,7 +912,7 @@ end
 
 local function toggleRouteMenu()
     if routeMenu:IsShown() then
-        routeMenu:Hide()
+        closeWindow()
     else
         showRouteMenu()
     end
@@ -994,22 +1092,19 @@ events:SetScript("OnEvent", function(_, event, first, second)
         selectRoute(key)
         db.enabled = db.enabled == true and not db.detour
         if not db.enabled and (db.detour or progress.visited) then pauseMessage = "Маршрут на паузе." end
+        makeShell()
         makePanel()
         makeRouteMenu()
         makeMinimapButton()
         makeRestedXPMapButton()
         if addon.CreateActivities then
             activities = addon.CreateActivities({
-                window = makeWindow, label = label, button = button, api = pathAPI,
+                page = makePage, open = openPage, close = closeWindow, label = label, button = button, api = pathAPI,
                 questState = questState, questDone = questDone, sharedTarget = sharedTarget,
-                pauseGuide = function()
-                    suspendGuide()
-                    panel:Hide()
-                    routeMenu:Hide()
-                end,
+                saved = db, pauseGuide = suspendGuide, showRestedXP = setRestedXPShown,
             })
         end
-        if db.enabled then panel:Show() end
+        if db.enabled and not (restedXPVisible() and matchingRestedXPRoute()) then openPage(panel) end
         events:RegisterEvent("QUEST_ACCEPTED")
         events:RegisterEvent("QUEST_TURNED_IN")
         events:RegisterEvent("QUEST_LOG_UPDATE")
@@ -1040,6 +1135,7 @@ events:SetScript("OnEvent", function(_, event, first, second)
             end)
         end
         refresh()
+        if activities then activities.Refresh() end
     else
         if event == "PLAYER_ENTERING_WORLD" then makeRestedXPMapButton() end
         if event == "PLAYER_REGEN_ENABLED" and resumeAfterCombat then resumeRoute(resumeAfterCombat) end

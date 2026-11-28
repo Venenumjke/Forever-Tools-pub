@@ -4,6 +4,32 @@ local _, addon = ...
 
 local HANDINS = "ForeverTools_Guide_Handins"
 local SHARED = "ForeverTools_Guide_Shared"
+local RESTED_GROUP, RESTED_PREFIX = "Forever Tools", "Hand-ins "
+
+local function canUseRestedXP()
+    return RXP and RXPGuides and type(RXPGuides.RegisterGuide) == "function" and
+        type(RXP.LoadGuideTable) == "function" and type(RXP.GetGuideTable) == "function"
+end
+
+local function isRestedHandin(guide)
+    return guide and guide.group == RESTED_GROUP and type(guide.name) == "string" and
+        guide.name:sub(1, #RESTED_PREFIX) == RESTED_PREFIX
+end
+
+local function registerHandinGuide(steps)
+    local ids = {}
+    for _, step in ipairs(steps) do ids[#ids + 1] = step.questID end
+    if #ids == 0 then return end
+    local name = RESTED_PREFIX .. table.concat(ids, "-")
+    if RXP.GetGuideTable(RESTED_GROUP, name) then return name end
+    local lines = {"#forever", "#group " .. RESTED_GROUP, "#name " .. name, "#displayname Готовые сдачи", "#version 1"}
+    for _, step in ipairs(steps) do
+        lines[#lines + 1] = ("\nstep\n    .goto %d,%.4f,%.4f\n    >>Сдайте «%s».\n    .isOnQuest %d\n    .turnin %d"):format(
+            step.map, step.x * 100, step.y * 100, step.title, step.questID, step.questID)
+    end
+    local ok = pcall(RXPGuides.RegisterGuide, table.concat(lines, "\n") .. "\n")
+    if ok and RXP.GetGuideTable(RESTED_GROUP, name) then return name end
+end
 
 local function outdoors()
     return not IsInInstance or not IsInInstance()
@@ -71,6 +97,52 @@ local function chooseHandin(api, steps, callback)
     return function() cancelled = true end
 end
 
+local function planRestedHandins(api, steps, callback)
+    local groups, indices = {}, {}
+    for index, step in ipairs(steps) do
+        indices[index] = index
+        local group
+        for _, candidate in ipairs(groups) do
+            if addon.SamePlace(candidate.point, step) then group = candidate break end
+        end
+        if not group then
+            group = {point = step, steps = {}}
+            groups[#groups + 1] = group
+        end
+        group.steps[#group.steps + 1] = step
+    end
+    local function orderedSteps(order)
+        local result = {}
+        for _, index in ipairs(order or indices) do result[#result + 1] = steps[index] end
+        callback(result)
+    end
+    if #groups <= 1 or not api or not api.Estimate then
+        orderedSteps()
+        return
+    end
+    if #groups <= 4 then
+        return addon.PlanVisits(api, steps, indices, nil, orderedSteps)
+    end
+
+    local stopped, from = false, {map = "player"}
+    local order, cursor, best, shortest = {}, 1, 1, math.huge
+    local function tick()
+        if stopped then return end
+        local to = groups[cursor].point
+        local cost = api.Estimate(from.map, from.x, from.y, to.map, to.x, to.y)
+        if type(cost) == "number" and cost >= 0 and cost < shortest then best, shortest = cursor, cost end
+        cursor = cursor + 1
+        if cursor > #groups then
+            local group = table.remove(groups, best)
+            for _, step in ipairs(group.steps) do order[#order + 1] = step end
+            from, cursor, best, shortest = group.point, 1, 1, math.huge
+        end
+        if #groups == 0 then callback(order) else C_Timer.After(0, tick) end
+    end
+    C_Timer.After(0, tick)
+    return function() stopped = true end
+end
+
 local function readiness(step, state)
     if state.turnedIn then return "сдано", "D", 0, 0 end
     if not state.active then return "ещё не взято", "N", 0, 0 end
@@ -113,18 +185,39 @@ end
 
 function addon.CreateActivities(ui)
     local index = indexHandins()
-    local handins = ui.window("ForeverToolsGuideHandins", 248)
-    local shared = ui.window("ForeverToolsGuideShared", 248)
+    local handins = ui.page("ForeverToolsGuideHandins", 248, "Forever Tools / Готовые сдачи")
+    local shared = ui.page("ForeverToolsGuideShared", 248, "Forever Tools / Общая цель")
     local activeOwner, point, cancelPlan
+    local restedHandin, sentQuests
     local goal, localGoal, peerProgress
     local refreshHandins
+
+    local function restoreRestedHandin(allowEmpty)
+        local previous = ui.saved.handinReturn
+        if type(previous) ~= "table" or not canUseRestedXP() or (InCombatLockdown and InCombatLockdown()) then return end
+        local current = RXP.currentGuide
+        if not isRestedHandin(current) and not (allowEmpty and (not current or current.empty)) then
+            ui.saved.handinReturn = nil
+            return
+        end
+        if type(previous.group) == "string" and type(previous.name) == "string" then
+            if not RXP.GetGuideTable(previous.group, previous.name) then return end
+            pcall(RXP.LoadGuideTable, RXP, previous.group, previous.name)
+        elseif RXP.emptyGuide and type(RXP.LoadGuide) == "function" then
+            pcall(RXP.LoadGuide, RXP, RXP.emptyGuide)
+        end
+        ui.saved.handinReturn = nil
+        if type(previous.shown) == "boolean" then ui.showRestedXP(previous.shown) end
+    end
 
     local function stop(owner)
         if owner and owner ~= activeOwner then return end
         if cancelPlan then cancelPlan() end
         local api = ui.api()
         if activeOwner and api and api.Cancel then api.Cancel(activeOwner) end
+        if restedHandin or isRestedHandin(RXP and RXP.currentGuide) then restoreRestedHandin(false) end
         activeOwner, point, cancelPlan = nil, nil, nil
+        restedHandin, sentQuests = nil, nil
     end
 
     local function ready()
@@ -183,9 +276,56 @@ function addon.CreateActivities(ui)
         end
     end
 
+    local function startRestedHandins()
+        if InCombatLockdown and InCombatLockdown() then
+            stop(HANDINS)
+            handins.status:SetText("Откройте поездку в RestedXP после боя.")
+            return
+        end
+        handins.status:SetText("Подбираем порядок сдач для RestedXP…")
+        handins.stop:SetEnabled(true)
+        restedHandin = true
+        cancelPlan = planRestedHandins(ui.api(), ready(), function(order)
+            if activeOwner ~= HANDINS or restedHandin ~= true then return end
+            cancelPlan = nil
+            local steps, stillReady = {}, {}
+            for _, step in ipairs(ready()) do stillReady[step.questID] = true end
+            for _, step in ipairs(order) do
+                if stillReady[step.questID] then steps[#steps + 1] = step end
+            end
+            if (InCombatLockdown and InCombatLockdown()) or not canUseRestedXP() then
+                stop(HANDINS)
+                handins.status:SetText("Повторите запуск в RestedXP после боя.")
+                return
+            end
+            local name = registerHandinGuide(steps)
+            if name then
+                local previous = RXP.currentGuide
+                if previous and previous.empty then previous = nil end
+                local shown = RXP.settings and RXP.settings.profile and RXP.settings.profile.showEnabled
+                ui.saved.handinReturn = {group = previous and previous.group, name = previous and previous.name, shown = shown}
+                local ok = pcall(RXP.LoadGuideTable, RXP, RESTED_GROUP, name)
+                if ok and isRestedHandin(RXP.currentGuide) and RXP.currentGuide.name == name then
+                    if type(RXP.SetStep) == "function" then pcall(RXP.SetStep, 1) end
+                    ui.showRestedXP(true)
+                    sentQuests = {}
+                    for _, step in ipairs(steps) do sentQuests[step.questID] = true end
+                    restedHandin = name
+                    handins.status:SetText("Маршрут готовых сдач открыт в RestedXP.")
+                    ui.close()
+                    return
+                end
+            end
+            restoreRestedHandin(true)
+            stop(HANDINS)
+            handins.status:SetText("RestedXP не открыл маршрут готовых сдач.")
+        end)
+    end
+
     refreshHandins = function(force)
         if not handins:IsShown() and activeOwner ~= HANDINS then return end
         local steps = ready()
+        handins.start:SetText(canUseRestedXP() and "Открыть в RestedXP" or "Поехать")
         handins.start:SetEnabled(#steps > 0)
         handins.stop:SetEnabled(activeOwner == HANDINS)
         local names, atStop = {}, {}
@@ -207,6 +347,22 @@ function addon.CreateActivities(ui)
             handins.list:SetText(table.concat(names, "\n"))
         end
         if activeOwner ~= HANDINS then return end
+        if restedHandin then
+            if restedHandin == true then return end
+            local pending = false
+            for questID in pairs(sentQuests) do
+                local state = ui.questState(questID)
+                if state.active and not state.turnedIn then pending = true break end
+            end
+            local current = RXP and RXP.currentGuide
+            if not pending or not isRestedHandin(current) or current.name ~= restedHandin then
+                if not pending then restoreRestedHandin(true) else ui.saved.handinReturn = nil end
+                stop(HANDINS)
+                handins.status:SetText(pending and "В RestedXP выбран другой маршрут." or "Поездка по сдачам завершена.")
+                handins.stop:SetEnabled(false)
+            end
+            return
+        end
         if #steps == 0 then
             stop(HANDINS)
             handins.status:SetText(outdoors() and "Поездка завершена." or "Поездка приостановлена в подземелье.")
@@ -276,34 +432,31 @@ function addon.CreateActivities(ui)
         end
     end
 
-    ui.label(handins, "GameFontNormalLarge", 500, 18, -17):SetText("Поездка по готовым сдачам")
-    handins.summary = ui.label(handins, "GameFontNormal", 524, 18, -46)
-    handins.list = ui.label(handins, "GameFontHighlight", 524, 18, -73)
-    handins.status = ui.label(handins, "GameFontHighlightSmall", 524, 18, -172)
-    handins.start = ui.button(handins, "Поехать", 110, "BOTTOMLEFT", 18, 18, function()
+    handins.summary = ui.label(handins, "GameFontNormalLarge", 610, 18, -18)
+    handins.list = ui.label(handins, "GameFontHighlight", 610, 18, -55)
+    handins.status = ui.label(handins, "GameFontHighlightSmall", 610, 18, -174)
+    handins.start = ui.button(handins, "Поехать", 164, "BOTTOMLEFT", 18, 18, function()
         stop()
         ui.pauseGuide()
         activeOwner = HANDINS
-        refreshHandins(true)
-    end)
-    handins.stop = ui.button(handins, "Остановить", 110, "BOTTOMLEFT", 136, 18, function()
+        if canUseRestedXP() then startRestedHandins() else refreshHandins(true) end
+    end, true)
+    handins.stop = ui.button(handins, "Остановить", 110, "BOTTOMLEFT", 192, 18, function()
         stop(HANDINS)
         handins.status:SetText("Поездка на паузе.")
         refreshHandins()
     end)
-    ui.button(handins, "Закрыть", 100, "BOTTOMRIGHT", -18, 18, function() handins:Hide() end)
-
-    ui.label(shared, "GameFontNormalLarge", 500, 18, -17):SetText("Общая цель")
-    shared.heading = ui.label(shared, "GameFontNormal", 524, 18, -47)
-    shared.ours = ui.label(shared, "GameFontHighlight", 252, 18, -73)
-    shared.peer = ui.label(shared, "GameFontHighlight", 260, 280, -73)
-    shared.status = ui.label(shared, "GameFontHighlightSmall", 524, 18, -155)
+    shared.heading = ui.label(shared, "GameFontNormalLarge", 434, 18, -17)
+    shared.ours = ui.label(shared, "GameFontHighlight", 290, 18, -62)
+    shared.peer = ui.label(shared, "GameFontHighlight", 300, 325, -62)
+    shared.status = ui.label(shared, "GameFontHighlightSmall", 610, 18, -146)
     local code = CreateFrame("EditBox", nil, shared, "InputBoxTemplate")
     code:SetAutoFocus(false)
-    code:SetSize(508, 24)
-    code:SetPoint("TOPLEFT", 24, -113)
+    code:SetSize(599, 24)
+    code:SetPoint("TOPLEFT", 24, -106)
     code:SetMaxLetters(130)
     code:SetScript("OnEscapePressed", code.ClearFocus)
+    shared:SetScript("OnHide", function() code:ClearFocus() end)
     shared.copy = ui.button(shared, "Мой код", 100, "BOTTOMLEFT", 18, 18, function()
         code:SetText(goalCode(goal, ui.questState(goal.step.questID)))
         code:SetFocus()
@@ -332,7 +485,7 @@ function addon.CreateActivities(ui)
         ui.pauseGuide()
         activeOwner = SHARED
         refreshShared(true)
-    end)
+    end, true)
     shared.current = ui.button(shared, "Текущий шаг гида", 148, "TOPRIGHT", -18, -12, function()
         if not localGoal then return end
         stop(SHARED)
@@ -341,32 +494,27 @@ function addon.CreateActivities(ui)
         setSharedText()
         shared.status:SetText("Нажмите «Мой код», чтобы поделиться этим шагом.")
     end)
-    ui.button(shared, "Закрыть", 100, "BOTTOMRIGHT", -18, 18, function() shared:Hide() end)
-
     return {
         Handins = function()
-            shared:Hide()
-            handins:Show()
+            ui.open(handins)
             refreshHandins()
         end,
         Shared = function(route, stepIndex)
-            handins:Hide()
             local entry = addon.routes[route]
             local step = entry and entry.steps[stepIndex]
             localGoal = step and stageCode[step.action] and { route = route, index = stepIndex, step = step } or nil
             if not goal then
                 goal = localGoal
             end
-            shared:Show()
+            ui.open(shared)
             refreshShared()
         end,
         ReadyCount = function() return #ready() end,
         Stop = function()
             stop()
-            handins:Hide()
-            shared:Hide()
         end,
         Refresh = function()
+            if ui.saved.handinReturn and not restedHandin then restoreRestedHandin(true) end
             refreshHandins()
             refreshShared()
         end,
