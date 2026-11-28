@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: Forever Tools: маршруты заданий
+## Notes: Собственный помощник по заданиям с навигацией Shortest Path Forever
+## Author: Forever Tools
+## Version: 0.1.0
+## OptionalDeps: ShortestPathForever
+## SavedVariablesPerCharacter: ForeverToolsGuideDB
+
+Routes_Dungeons.lua
+Routes.lua
+Guide.lua

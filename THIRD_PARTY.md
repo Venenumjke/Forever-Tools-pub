@@ -1,0 +1,5 @@
+# Внешние аддоны и права
+
+- [Shortest Path Forever](https://github.com/cjber/shortest-path-forever) устанавливается отдельно и предоставляет [публичный API](https://github.com/cjber/shortest-path-forever/blob/main/docs/api.md). Его исходники и карты распространяются по [GPLv3](https://github.com/cjber/shortest-path-forever/blob/main/LICENSE); в этом репозитории их нет.
+- [RestedXP / RXPGuides](https://github.com/RestedXP/RXPGuides) не является зависимостью этого пакета. Его [лицензия CC BY-NC-SA 4.0](https://github.com/RestedXP/RXPGuides/blob/main/LICENSE) не означает разрешения на копирование платных маршрутов. В этом репозитории нет кода или текста гайдов RestedXP.
+- ID заданий и карт, координаты и названия — справочные игровые факты, собранные для собственных маршрутов. Они требуют проверки на актуальной версии WoW Forever; подтверждение работоспособности аддона в игре пока не получено.
