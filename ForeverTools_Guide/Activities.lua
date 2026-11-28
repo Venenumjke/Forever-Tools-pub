@@ -89,8 +89,10 @@ local stageCode = { accept = "A", complete = "C", turnin = "T" }
 
 local function goalCode(goal, state)
     local _, status, done, total = readiness(goal.step, state)
+    local entry = addon.routes[goal.route]
+    local index = entry.toShared and entry.toShared[goal.index] or goal.index
     return ("FTG1:%s:%d:%d:%s:%s:%d:%d"):format(
-        goal.route, goal.index, goal.step.questID, stageCode[goal.step.action], status, done, total)
+        goal.route, index, goal.step.questID, stageCode[goal.step.action], status, done, total)
 end
 
 local function decodeGoal(value)
@@ -98,13 +100,15 @@ local function decodeGoal(value)
     local route, index, quest, stage, status, done, total =
         value:match("^%s*FTG1:(%w+):(%d+):(%d+):([ACT]):([DNRP]):(%d+):(%d+)%s*$")
     local entry = route and addon.routes[route]
-    local step = entry and entry.steps[tonumber(index)]
+    index = tonumber(index)
+    if entry and entry.fromShared then index = entry.fromShared[index] end
+    local step = entry and entry.steps[index]
     if not step or step.questID ~= tonumber(quest) or stageCode[step.action] ~= stage then return end
     done, total = tonumber(done), tonumber(total)
     if total > 100000 or done > total then return end
     local progress = statusNames[status]
     if status == "P" and total > 0 then progress = ("%d/%d"):format(done, total) end
-    return { route = route, index = tonumber(index), step = step }, progress
+    return { route = route, index = index, step = step }, progress
 end
 
 function addon.CreateActivities(ui)

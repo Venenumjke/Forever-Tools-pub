@@ -22,6 +22,61 @@ local refreshQueued = false
 local transitions = {}
 local refreshSource = "PLAYER_LOGIN"
 local justTurnedIn = {}
+local sourceRoutes = addon.sourceRoutes or addon.routes
+addon.sourceRoutes = sourceRoutes
+
+local function loadClassRoutes()
+    local _, playerClass = UnitClass("player")
+    local routes = {}
+    for key, source in pairs(sourceRoutes) do
+        local entry = source
+        if source.addedSteps then
+            entry = {}
+            for field, value in pairs(source) do entry[field] = value end
+            local steps, visits, positions = {}, {}, {}
+            local fromCommon, fromShared, toShared = {}, {}, {}
+            local common = 0
+            for index, step in ipairs(source.steps) do
+                if not step.added then common = common + 1 end
+                if not step.classes or (playerClass and ("/" .. step.classes .. "/"):find("/" .. playerClass .. "/", 1, true)) then
+                    local slot = #steps + 1
+                    -- General steps keep the identifiers used in version 0.3.2.
+                    local shared = step.added and (1000 + index) or common
+                    steps[slot], positions[index] = step, slot
+                    fromShared[shared], toShared[slot] = slot, shared
+                    if not step.added then fromCommon[common] = slot end
+                end
+            end
+            fromCommon[common + 1] = #steps + 1
+            for index = common, 1, -1 do
+                fromCommon[index] = fromCommon[index] or fromCommon[index + 1]
+            end
+            for first, last in pairs(source.visits or {}) do
+                if positions[first] and positions[last] and positions[last] - positions[first] == last - first then
+                    visits[positions[first]] = positions[last]
+                end
+            end
+            entry.steps, entry.visits = steps, visits
+            entry.fromCommon, entry.fromShared, entry.toShared = fromCommon, fromShared, toShared
+        end
+        routes[key] = entry
+    end
+    addon.routes = routes
+end
+
+local function migrateRouteProgress(entry, saved)
+    if not entry.fromCommon or type(saved) ~= "table" or saved.addedSteps then return end
+    local index = saved.index
+    for first, planned in pairs(type(saved.planned) == "table" and saved.planned or {}) do
+        if type(first) == "number" and type(index) == "number" and type(planned) == "table" and
+           entry.fromCommon[planned[index - first + 1]] then
+            index = planned[index - first + 1]
+            break
+        end
+    end
+    saved.index = entry.fromCommon[index] or 1
+    saved.planned, saved.addedSteps = {}, true
+end
 
 function addon.SamePlace(a, b)
     return a and b and a.map == b.map and a.x == b.x and a.y == b.y
@@ -72,10 +127,32 @@ local function questState(questID)
 end
 
 local function questDone(step, state)
+    if step.minLevel and UnitLevel("player") < step.minLevel then return true, "level" end
+    if step.profession and GetProfessions and GetProfessionInfo then
+        local lines = { MINING = 186, BLACKSMITHING = 164 }
+        local qualified
+        for _, index in pairs({GetProfessions()}) do
+            local _, _, rank, _, _, _, skill = GetProfessionInfo(index)
+            if skill == lines[step.profession] and type(rank) == "number" and rank >= step.skillRank then
+                qualified = true
+                break
+            end
+        end
+        if not qualified then return true, "profession" end
+    end
+    if step.breadcrumbFor then
+        local nextQuest = questState(step.breadcrumbFor)
+        if nextQuest.active or nextQuest.turnedIn then return true, "breadcrumb" end
+    end
+    if step.skipUnlessOnQuest and not state.active then return true, "not_in_journal" end
     if state.turnedIn then
         return true, "completed_flag"
     end
     if step.action == "accept" then
+        local itemCount = C_Item and C_Item.GetItemCount or GetItemCount
+        if step.startItem and not state.active and itemCount and itemCount(step.startItem) == 0 then
+            return true, "missing_item"
+        end
         return state.active, "in_journal"
     end
     if step.action == "complete" and state.active then
@@ -161,7 +238,8 @@ local function describeStep(step, state, previous)
         end
         if finish then
             local earlier = index and previous(step.questID, "complete", index)
-            return "Сначала завершите цели задания", text, earlier, earlier and earlier.note or "Сверьте оставшиеся цели в журнале."
+            return "Сначала завершите цели задания", text, earlier or (step.added and step.map and step),
+                earlier and earlier.note or (step.added and step.note) or "Сверьте оставшиеся цели в журнале."
         end
         return "Выполните цель задания", text, step.map and step or clientWaypoint(step, state)
     end
@@ -469,6 +547,7 @@ selectRoute = function(key)
         progress = {}
         db.routes[key] = progress
     end
+    migrateRouteProgress(route, progress)
     local index = progress.index
     if type(index) ~= "number" or index % 1 ~= 0 or index < 1 or index > #route.steps + 1 then
         progress.index = 1
@@ -827,6 +906,7 @@ local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function(_, event, first, second)
     if event == "PLAYER_LOGIN" then
+        loadClassRoutes()
         if type(ForeverToolsGuideDB) ~= "table" then ForeverToolsGuideDB = {} end
         db = ForeverToolsGuideDB
         local key = addon.routes[db.route] and db.route or addon.routeOrder[1]
@@ -841,6 +921,10 @@ events:SetScript("OnEvent", function(_, event, first, second)
             end
         end
         db.index, db.manual = nil, nil
+        for routeKey, saved in pairs(db.routes) do
+            local entry = addon.routes[routeKey]
+            if entry then migrateRouteProgress(entry, saved) end
+        end
         selectRoute(key)
         db.enabled = db.enabled == true
         if not db.enabled and progress.visited then pauseMessage = "Маршрут на паузе." end
@@ -868,6 +952,7 @@ events:SetScript("OnEvent", function(_, event, first, second)
         events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
         events:RegisterEvent("PLAYER_REGEN_ENABLED")
         events:RegisterEvent("PLAYER_LEVEL_UP")
+        events:RegisterEvent("BAG_UPDATE_DELAYED")
         local messages = RXP and LibStub and LibStub("AceEvent-3.0", true)
         if messages then
             local function restedXPChanged(eventName)
