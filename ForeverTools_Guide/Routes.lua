@@ -33,6 +33,6 @@ addon.routes.alcaz = {
             { action = "accept", questID = 96381, map = maps["Dustwallow Marsh"], x = .634, y = .424,
               title = "Мокрое дело", note = "Возьмите первое задание для подземелья." },
             { action = "accept", questID = 95262, map = maps["Dustwallow Marsh"], x = .634, y = .424,
-              title = "Тайная тюрьма", note = "Перед входом проверьте в журнале также задания 96772 и 96381." },
+              title = "Тайная тюрьма", note = "Перед входом проверьте в журнале также «Дневник дракона» и «Мокрое дело»." },
         },
 }

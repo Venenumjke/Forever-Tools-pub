@@ -274,6 +274,94 @@ local function makePanel()
     panel:Hide()
 end
 
+local function togglePanel()
+    if panel:IsShown() then
+        panel:Hide()
+    else
+        updatePanel()
+        panel:Show()
+    end
+end
+
+local function makeMinimapButton()
+    if not Minimap then return end
+    local control = CreateFrame("Button", "ForeverToolsGuideMinimapButton", Minimap)
+    control:SetSize(32, 32)
+    control:SetFrameStrata("MEDIUM")
+    control:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    control:RegisterForDrag("LeftButton")
+
+    local function positionButton(angle)
+        control:ClearAllPoints()
+        local radiusX = Minimap:GetWidth() / 2 + 6
+        local radiusY = Minimap:GetHeight() / 2 + 6
+        control:SetPoint("CENTER", Minimap, "CENTER", radiusX * math.cos(angle), radiusY * math.sin(angle))
+    end
+
+    local function followCursor()
+        local centerX, centerY = Minimap:GetCenter()
+        if not centerX or not centerY then return end
+        local cursorX, cursorY = GetCursorPosition()
+        local scale = Minimap:GetEffectiveScale()
+        local x, y = cursorX / scale - centerX, cursorY / scale - centerY
+        if x == 0 and y == 0 then return end
+        local angle = math.atan2(y, x)
+        positionButton(angle)
+        db.minimapAngle = angle
+    end
+
+    if type(db.minimapAngle) == "number" then
+        positionButton(db.minimapAngle)
+    else
+        control:SetPoint("TOPLEFT", Minimap, "TOPLEFT", -8, 8)
+    end
+
+    local icon = control:CreateTexture(nil, "ARTWORK")
+    icon:SetSize(20, 20)
+    icon:SetPoint("CENTER")
+    icon:SetTexture("Interface\\Icons\\INV_Misc_Map_01")
+    icon:SetTexCoord(.08, .92, .08, .92)
+
+    local border = control:CreateTexture(nil, "OVERLAY")
+    border:SetSize(54, 54)
+    border:SetPoint("TOPLEFT")
+    border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
+    control:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+
+    local dragged = false
+    control:SetScript("OnMouseDown", function() dragged = false end)
+    control:SetScript("OnDragStart", function(self)
+        dragged = true
+        if GameTooltip then GameTooltip:Hide() end
+        followCursor()
+        self:SetScript("OnUpdate", followCursor)
+    end)
+    control:SetScript("OnDragStop", function(self)
+        self:SetScript("OnUpdate", nil)
+        followCursor()
+    end)
+    control:SetScript("OnClick", function(_, mouseButton)
+        if dragged then return end
+        if mouseButton == "RightButton" then
+            pauseGuide()
+        else
+            togglePanel()
+        end
+    end)
+    control:SetScript("OnEnter", function(self)
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine("Forever Tools")
+        GameTooltip:AddLine("ЛКМ: открыть или скрыть гид", 1, 1, 1)
+        GameTooltip:AddLine("ПКМ: отойти от маршрута", 1, 1, 1)
+        GameTooltip:AddLine("Зажмите ЛКМ и перетащите значок", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    control:SetScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+end
+
 local events = CreateFrame("Frame")
 events:RegisterEvent("PLAYER_LOGIN")
 events:SetScript("OnEvent", function(_, event)
@@ -292,6 +380,7 @@ events:SetScript("OnEvent", function(_, event)
         end
         db.enabled = db.enabled == true
         makePanel()
+        makeMinimapButton()
         if db.enabled then panel:Show() end
         events:RegisterEvent("QUEST_ACCEPTED")
         events:RegisterEvent("QUEST_TURNED_IN")
@@ -367,11 +456,7 @@ SlashCmdList.FOREVERTOOLSGUIDE = function(input)
         refreshSource = "resume_command"
         refresh()
     else
-        if panel:IsShown() then
-            panel:Hide()
-        else
-            panel:Show()
-        end
+        togglePanel()
         refresh()
     end
 end
