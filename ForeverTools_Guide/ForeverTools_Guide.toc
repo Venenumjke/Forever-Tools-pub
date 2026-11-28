@@ -2,7 +2,7 @@
 ## Title: Forever Tools: маршруты заданий
 ## Notes: Собственный помощник по заданиям с навигацией Shortest Path Forever
 ## Author: Forever Tools
-## Version: 0.1.0
+## Version: 0.1.1
 ## X-License: GPL-3.0-or-later
 ## OptionalDeps: ShortestPathForever
 ## SavedVariablesPerCharacter: ForeverToolsGuideDB
