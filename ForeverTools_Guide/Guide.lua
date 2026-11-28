@@ -15,6 +15,14 @@ local function pathAPI()
     return api
 end
 
+local function clearNavigation()
+    if navigationStep then
+        local api = pathAPI()
+        if api and type(api.Cancel) == "function" then api.Cancel(OWNER) end
+    end
+    navigationStep = nil
+end
+
 local function questDone(step)
     if not step.questID then return false end
     local log = C_QuestLog
@@ -105,11 +113,9 @@ local function refresh()
         end
         if changed then
             if not currentStep() then
-                local api = pathAPI()
-                if api and type(api.Cancel) == "function" then api.Cancel(OWNER) end
                 navigationMessage = ""
             end
-            navigationStep = nil
+            clearNavigation()
         end
     end
     navigate(false)
@@ -174,13 +180,13 @@ local function makePanel()
     panel.previous = button(panel, "Назад", 18, function()
         db.index = math.max(1, db.index - 1)
         db.manual = true
-        navigationStep = nil
+        clearNavigation()
         refresh()
     end)
     panel.next = button(panel, "Дальше", 116, function()
         db.index = math.min(#route.steps + 1, db.index + 1)
         db.manual = false
-        navigationStep = nil
+        clearNavigation()
         refresh()
     end)
     panel.navigate = button(panel, "Маршрут", 214, function()
@@ -233,7 +239,7 @@ SlashCmdList.FOREVERTOOLSGUIDE = function(input)
         route = addon.routes[selected]
         db.index = 1
         db.manual = false
-        navigationStep = nil
+        clearNavigation()
         navigationMessage = ""
         panel:Show()
         db.enabled = true
@@ -245,12 +251,10 @@ SlashCmdList.FOREVERTOOLSGUIDE = function(input)
     elseif input == "reset" then
         db.index = 1
         db.manual = false
-        navigationStep = nil
+        clearNavigation()
         refresh()
     elseif input == "stop" then
-        local api = pathAPI()
-        if api and type(api.Cancel) == "function" then api.Cancel(OWNER) end
-        navigationStep = nil
+        clearNavigation()
         db.enabled = false
         panel:Hide()
     else
