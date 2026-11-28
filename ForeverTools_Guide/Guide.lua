@@ -1054,7 +1054,11 @@ events:SetScript("OnEvent", function(_, event, first, second)
 end)
 
 SLASH_FOREVERTOOLSDUNGEONMAP1 = "/ftmap"
-SlashCmdList.FOREVERTOOLSDUNGEONMAP = function()
+SlashCmdList.FOREVERTOOLSDUNGEONMAP = function(input)
+    if input and input:match("^%s*debug%s*$") then
+        addon.PrintDungeonLocation()
+        return
+    end
     if db then toggleDungeonMap() end
 end
 SLASH_FOREVERTOOLSGUIDE1 = "/ftguide"

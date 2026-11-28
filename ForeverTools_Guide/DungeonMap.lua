@@ -3,6 +3,7 @@
 local _, addon = ...
 local WIDTH, HEIGHT = 606, 414
 local window, map, dungeon, selected, following
+local marking, manual, displayedArea
 local routeMaps = {
     SunkenTemple = {109}, BlackrockDepths = {230}, BlackmawHold = {2974},
     LowerBlackrockSpire = {229, 1}, UpperBlackrockSpire = {229, 2}, ShapersTerrace = {3001},
@@ -74,67 +75,139 @@ local function instance()
     if kind == "party" or kind == "raid" then return safe(id), safe(name) end
 end
 
-local function roomName(dungeonName)
-    local sub, minimap = call(GetSubZoneText), call(GetMinimapZoneText)
-    if type(sub) == "string" and sub ~= "" and sub ~= dungeonName then return sub end
-    if type(minimap) == "string" and minimap ~= "" and minimap ~= dungeonName then return minimap end
+local russianLower = {}
+local upper = "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"
+local lower = "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"
+for index = 1, #upper, 2 do
+    russianLower[upper:sub(index, index + 1)] = lower:sub(index, index + 1)
 end
 
-local function playerOnFloor(room, uiMap)
-    local found, pin
-    for n, floor in ipairs(map.floors) do
-        if floor.uiMap and floor.uiMap == uiMap then
-            local position = call(C_Map.GetPlayerMapPosition, uiMap, "player")
-            if position and position.GetXY then
-                local ok, x, y = pcall(position.GetXY, position)
-                if ok then x, y = safe(x), safe(y) end
-                if ok and type(x) == "number" and type(y) == "number" and x >= 0 and x <= 1 and
-                   y >= 0 and y <= 1 and (x ~= 0 or y ~= 0) then
-                    return n, x * floor.width, y * floor.height, false
+local function roomKey(value)
+    if type(value) ~= "string" then return "" end
+    return value:lower():gsub("[\208\209][\128-\191]", russianLower)
+        :gsub("ё", "е"):gsub("’", "'"):gsub("%s+", " "):match("^%s*(.-)%s*$")
+end
+
+local function namesAtPlayer(dungeonName, mapName)
+    local names, keys = {}, {}
+    local instanceKey, mapKey = roomKey(dungeonName), roomKey(mapName)
+    for _, reader in ipairs({GetSubZoneText or false, GetMinimapZoneText or false, GetZoneText or false}) do
+        local name = call(reader)
+        local key = roomKey(name)
+        if key ~= "" and key ~= instanceKey and key ~= mapKey and not keys[key] then
+            names[#names + 1], keys[key] = name, true
+        end
+    end
+    return names
+end
+
+local function nativePosition(floor)
+    if not C_Map or not floor.uiMap then return end
+    local position = call(C_Map.GetPlayerMapPosition, floor.uiMap, "player")
+    if not position then return end
+    local ok, x, y = pcall(position.GetXY, position)
+    if not ok then return end
+    x, y = safe(x), safe(y)
+    if type(x) == "number" and type(y) == "number" and x >= 0 and x <= 1 and
+       y >= 0 and y <= 1 and (x ~= 0 or y ~= 0) then
+        return x * floor.width, y * floor.height
+    end
+end
+
+local function roomOnFloor(floors, name, nativeFloor)
+    local key = roomKey(name)
+    local found, point
+    for index, floor in ipairs(floors) do
+        if not nativeFloor or index == nativeFloor then
+            if not floor.roomKeys then
+                floor.roomKeys = {}
+                for alias, coord in pairs(floor.rooms) do
+                    floor.roomKeys[roomKey(alias)] = coord
                 end
             end
-            return n
-        end
-        local roomPoint = floor.rooms[room]
-        if roomPoint then
-            if found then return end -- same name on multiple floors
-            found, pin = n, roomPoint
+            local coord = floor.roomKeys[key]
+            if coord then
+                if found then return nil end
+                found, point = index, coord
+            end
         end
     end
-    if found then return found, pin[1], pin[2], true end
+    return found, point
 end
 
-local function areaText(room, currentFloor, approximate, hasPin)
-    if currentFloor and currentFloor ~= selected then
-        return "Вы в другом разделе · " .. map.floors[currentFloor].name
-    elseif hasPin and not approximate then
+local function findPlayer(art, instanceName, uiMap)
+    local names = namesAtPlayer(instanceName, art.name)
+    local nativeFloor
+    for index, floor in ipairs(art.floors) do
+        if floor.uiMap and floor.uiMap == uiMap then
+            local x, y = nativePosition(floor)
+            if x then return {floor = index, x = x, y = y, source = "client", name = names[1]} end
+            nativeFloor = index
+            break
+        end
+    end
+
+    local match
+    for _, name in ipairs(names) do
+        local floor, point = roomOnFloor(art.floors, name, nativeFloor)
+        if floor then
+            local location = {floor = floor, x = point[1], y = point[2], source = "room", name = name}
+            if location.x then return location end
+            match = match or location
+        end
+    end
+    return match or {floor = nativeFloor, name = names[1]}
+end
+
+local function areaText(location)
+    if not dungeon then return "Предпросмотр карты" end
+    if marking then return "Выберите этаж и щёлкните на своём месте на карте." end
+    if location.floor and location.floor ~= selected then
+        return "Ваш уровень: " .. (map.floors[location.floor].name or "другой план")
+    elseif location.source == "manual" then
+        return "Ваша ручная отметка. Нажмите «К себе», чтобы переставить её."
+    elseif location.source == "client" then
         return "Позиция персонажа"
-    elseif room and currentFloor then
-        return (hasPin and "Примерное помещение · " or "Ваше помещение · ") .. room
-    elseif currentFloor then
-        return "Текущий уровень · место внутри уровня неизвестно"
-    elseif room then
-        return "Помещение · " .. room .. " · уровень неизвестен"
+    elseif location.source == "room" then
+        return (location.x and "Примерное место: " or "Ваше помещение: ") .. location.name ..
+            (location.x and "" or ". Укажите точку через «К себе».")
+    elseif location.floor then
+        return "Уровень известен. Чтобы указать место, нажмите «К себе»."
+    elseif location.name then
+        return "Уровень не определён: " .. location.name .. ". Нажмите «К себе» для отметки."
     end
-    return "Уровень не определён. Выберите нужный план."
+    return "Клиент сообщает только название данжа. Нажмите «К себе» для отметки."
 end
 
-local function redraw()
+local function floorView(floor)
+    local scale = math.min(WIDTH / floor.width, HEIGHT / floor.height)
+    return scale, (WIDTH - floor.width * scale) / 2, (HEIGHT - floor.height * scale) / 2
+end
+
+local function redraw(focusPlayer)
     local id, instanceName = instance()
     if dungeon and id ~= dungeon then
+        manual = nil
         window:Hide()
         return
     end
     local uiMap = C_Map and call(C_Map.GetBestMapForUnit, "player")
-    local room, playerFloor, x, y, approximate
-    if dungeon then
-        room = roomName(instanceName)
-        playerFloor, x, y, approximate = playerOnFloor(room, uiMap)
+    local location = dungeon and findPlayer(map, instanceName, uiMap) or {}
+    if manual and (location.x or location.name ~= manual.name or
+       (location.floor and location.floor ~= manual.floor)) then
+        manual = nil
     end
-    if following and playerFloor then selected = playerFloor end
+    displayedArea = location
+    location = manual or location
+    if focusPlayer then
+        following = true
+        marking = not displayedArea.x and (not manual or selected == manual.floor)
+        if displayedArea.floor and not manual then selected = displayedArea.floor end
+    end
+    if displayedArea.x then marking = false end
+    if following and location.floor and not marking then selected = location.floor end
     local floor = map.floors[selected]
-    local scale = math.min(WIDTH / floor.width, HEIGHT / floor.height)
-    local offsetX, offsetY = (WIDTH - floor.width * scale) / 2, (HEIGHT - floor.height * scale) / 2
+    local scale, offsetX, offsetY = floorView(floor)
     if window.rendered ~= floor then
         window.rendered = floor
         for n, tile in ipairs(floor.tiles) do
@@ -157,21 +230,21 @@ local function redraw()
         for n = #floor.tiles + 1, #window.tiles do window.tiles[n]:Hide() end
     end
 
-    window.floor:SetText(("%s  ·  %d / %d"):format(floor.name or "Карта", selected, #map.floors))
+    window.floor:SetText(("%s  (%d / %d)"):format(floor.name or "Карта", selected, #map.floors))
     window.previous:SetEnabled(selected > 1)
     window.next:SetEnabled(selected < #map.floors)
-    window.follow:SetEnabled(dungeon ~= nil and not following)
+    window.follow:SetEnabled(dungeon ~= nil)
     window.marker:Hide()
-    local pin = playerFloor == selected and x and y
-    if pin then
+    if location.floor == selected and location.x and location.y then
         window.marker:ClearAllPoints()
         window.marker:SetPoint("CENTER", window.canvas, "TOPLEFT",
-            offsetX + (x - floor.left) * scale, -(offsetY + (y - floor.top) * scale))
-        local diameter = approximate and 32 or 17
-        window.marker:SetSize(diameter, diameter)
+            offsetX + (location.x - floor.left) * scale, -(offsetY + (location.y - floor.top) * scale))
+        local tint = location.source == "client" and { .25, .92, 1 } or { 1, .80, .27 }
+        window.marker.dot:SetColorTexture(tint[1], tint[2], tint[3], 1)
+        window.marker.text:SetText(location.source == "manual" and "Моя отметка" or "Вы")
         window.marker:Show()
     end
-    window.status:SetText(dungeon and areaText(room, playerFloor, approximate, pin) or "")
+    window.status:SetText(areaText(location))
 end
 
 local function makeWindow()
@@ -204,6 +277,8 @@ local function makeWindow()
     frame.title = label("GameFontNormalLarge", "TOPLEFT", 20, -17)
     frame.floor = label("GameFontHighlight", "TOPLEFT", 20, -49)
     frame.status = label("GameFontHighlightSmall", "BOTTOMLEFT", 20, 17)
+    frame.status:SetWidth(WIDTH)
+    frame.status:SetJustifyH("LEFT")
 
     local function button(text, x, width, action)
         local control = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
@@ -222,8 +297,7 @@ local function makeWindow()
         redraw()
     end)
     frame.follow = button("К себе", -20, 104, function()
-        following = true
-        redraw()
+        redraw(true)
     end)
 
     local canvas = CreateFrame("Frame", nil, frame)
@@ -234,13 +308,43 @@ local function makeWindow()
     shade:SetAllPoints()
     shade:SetColorTexture(.035, .05, .052, 1)
     frame.canvas, frame.tiles = canvas, {}
-    frame.marker = canvas:CreateTexture(nil, "OVERLAY")
-    frame.marker:SetTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
+    canvas:EnableMouse(true)
+    canvas:SetScript("OnMouseUp", function(_, mouseButton)
+        if not dungeon or not marking or mouseButton ~= "LeftButton" then return end
+        if displayedArea.floor and selected ~= displayedArea.floor then
+            selected = displayedArea.floor
+            redraw()
+            return
+        end
+        local floor = map.floors[selected]
+        local scale, offsetX, offsetY = floorView(floor)
+        local cursorX, cursorY = GetCursorPosition()
+        local factor = canvas:GetEffectiveScale()
+        local x = (cursorX / factor - canvas:GetLeft() - offsetX) / scale
+        local y = (canvas:GetTop() - cursorY / factor - offsetY) / scale
+        if x < 0 or y < 0 or x > floor.width or y > floor.height then return end
+        manual = {floor = selected, x = floor.left + x, y = floor.top + y,
+            source = "manual", name = displayedArea.name}
+        following, marking = true, false
+        redraw()
+    end)
+    frame.marker = CreateFrame("Frame", nil, canvas)
+    frame.marker:SetSize(16, 16)
+    frame.marker:SetFrameLevel(canvas:GetFrameLevel() + 3)
+    local border = frame.marker:CreateTexture(nil, "BACKGROUND")
+    border:SetAllPoints()
+    border:SetColorTexture(.05, .05, .05, .95)
+    frame.marker.dot = frame.marker:CreateTexture(nil, "ARTWORK")
+    frame.marker.dot:SetPoint("TOPLEFT", 3, -3)
+    frame.marker.dot:SetPoint("BOTTOMRIGHT", -3, 3)
+    frame.marker.text = frame.marker:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    frame.marker.text:SetPoint("BOTTOM", frame.marker, "TOP", 0, 3)
 
     for _, event in ipairs({"ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD"}) do
         frame:RegisterEvent(event)
     end
-    frame:SetScript("OnEvent", function(self)
+    frame:SetScript("OnEvent", function(self, event)
+        if event == "PLAYER_ENTERING_WORLD" then manual = nil end
         if self:IsShown() then redraw() end
     end)
     local elapsed = 0
@@ -271,11 +375,22 @@ function addon.ToggleDungeonMap(routeKey)
         (not id and saved and addon.dungeonArt[saved[1]])
     if not art or not art.floors[1] then return false, "Для этого подземелья ещё нет плана." end
     window = window or makeWindow()
+    if dungeon ~= id then manual = nil end
     map, dungeon = art, id
     selected = saved and (not id or saved[1] == id) and saved[2] or 1
-    following = true
+    following, marking = true, false
     window.title:SetText(art.name or name or "Карта подземелья")
     redraw()
     window:Show()
     return true
+end
+
+function addon.PrintDungeonLocation()
+    local id, name = instance()
+    local uiMap = C_Map and call(C_Map.GetBestMapForUnit, "player")
+    local art = id and (addon.dungeonArt[id] or clientDungeon(uiMap))
+    local location = art and findPlayer(art, name, uiMap) or {}
+    print(("Forever Tools: данж=%s (%s), подзона=%s, миникарта=%s, источник=%s, этаж=%s"):format(
+        name or "нет", tostring(id or "нет"), call(GetSubZoneText) or "нет",
+        call(GetMinimapZoneText) or "нет", location.source or "нет", tostring(location.floor or "нет")))
 end
