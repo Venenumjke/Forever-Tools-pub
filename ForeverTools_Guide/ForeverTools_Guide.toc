@@ -2,14 +2,16 @@
 ## Title: Forever Tools: маршруты заданий
 ## Notes: Собственный помощник по заданиям с навигацией Shortest Path Forever
 ## Author: Forever Tools
-## Version: 0.4.1
+## Version: 0.5.0
 ## X-License: GPL-3.0-or-later
-## OptionalDeps: ShortestPathForever, RXPGuides
+## OptionalDeps: ShortestPathForever, RXPGuides, OpenMap
 ## SavedVariablesPerCharacter: ForeverToolsGuideDB
 
 Routes_Dungeons.lua
 Routes.lua
 Planner.lua
 MapPreview.lua
+DungeonLayouts.lua
+DungeonMap.lua
 Activities.lua
 Guide.lua

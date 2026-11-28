@@ -572,6 +572,7 @@ local function pauseGuide()
     pauseRestedXP(pathState())
     if activities then activities.Stop() end
     if addon.ClearMapPoint then addon.ClearMapPoint() end
+    if addon.HideDungeonMap then addon.HideDungeonMap() end
     panel:Hide()
     routeMenu:Hide()
 end
@@ -750,6 +751,7 @@ local function makePanel()
             activities.Shared(db.route, order[progress.index] or progress.index)
         end
     end)
+    button(panel, "Карта данжа", 112, "BOTTOMLEFT", 430, 46, function() addon.ToggleDungeonMap(db) end)
     panel.previous = button(panel, "Назад", 92, "BOTTOMLEFT", 18, 18, function()
         if db.detour or restedXP then return end
         cancelPlanning()
@@ -879,7 +881,7 @@ local function makeMinimapButton()
     local control = CreateFrame("Button", "ForeverToolsGuideMinimapButton", Minimap)
     control:SetSize(32, 32)
     control:SetFrameStrata("MEDIUM")
-    control:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    control:RegisterForClicks("LeftButtonUp", "RightButtonUp", "MiddleButtonUp")
     control:RegisterForDrag("LeftButton")
 
     local function positionButton(angle)
@@ -935,6 +937,8 @@ local function makeMinimapButton()
         if dragged then return end
         if mouseButton == "RightButton" then
             pauseGuide()
+        elseif mouseButton == "MiddleButton" then
+            addon.ToggleDungeonMap(db)
         else
             toggleRouteMenu()
         end
@@ -945,6 +949,7 @@ local function makeMinimapButton()
         GameTooltip:AddLine("Forever Tools")
         GameTooltip:AddLine("ЛКМ: список маршрутов", 1, 1, 1)
         GameTooltip:AddLine("ПКМ: отойти от маршрута", 1, 1, 1)
+        GameTooltip:AddLine("Колесо: карта подземелья", 1, 1, 1)
         GameTooltip:AddLine("Зажмите ЛКМ и перетащите значок", 1, 1, 1)
         GameTooltip:Show()
     end)
@@ -1038,6 +1043,10 @@ events:SetScript("OnEvent", function(_, event, first, second)
     end
 end)
 
+SLASH_FOREVERTOOLSDUNGEONMAP1 = "/ftmap"
+SlashCmdList.FOREVERTOOLSDUNGEONMAP = function()
+    if db then addon.ToggleDungeonMap(db) end
+end
 SLASH_FOREVERTOOLSGUIDE1 = "/ftguide"
 SlashCmdList.FOREVERTOOLSGUIDE = function(input)
     if not db then return end
