@@ -2,6 +2,7 @@
 -- Copyright (C) 2026 Venenumjke
 local addonName, addon = ...
 local OWNER = addonName
+local RESTED_XP = "RestedXP"
 local route
 local db
 local progress
@@ -18,6 +19,7 @@ local stopPlanning
 local refresh
 local selectRoute
 local restedXP
+local resumeAfterCombat
 local refreshQueued = false
 local transitions = {}
 local refreshSource = "PLAYER_LOGIN"
@@ -90,8 +92,8 @@ local function pathAPI()
     return api
 end
 
-local function clearNavigation()
-    if destination then
+local function clearNavigation(ownedJourney)
+    if destination or ownedJourney then
         local api = pathAPI()
         if api and type(api.Cancel) == "function" then api.Cancel(OWNER) end
     end
@@ -278,11 +280,11 @@ local function updatePanel(step, status, objective, note)
         panel.landmark:SetText("")
     end
     panel.status:SetText(pauseMessage or navigationMessage)
-    panel.previous:SetEnabled(not restedXP and progress.index > 1)
-    panel.next:SetEnabled(not restedXP and step ~= nil)
-    panel.navigate:SetEnabled(step ~= nil)
-    panel.navigate:SetText(db.enabled and "Обновить путь" or (progress.visited and "Вернуться" or "Начать"))
-    panel.pause:SetEnabled(db.enabled)
+    panel.previous:SetEnabled(not db.detour and not restedXP and progress.index > 1)
+    panel.next:SetEnabled(not db.detour and not restedXP and step ~= nil)
+    panel.navigate:SetEnabled(step ~= nil or db.detour == true)
+    panel.navigate:SetText(db.enabled and "Обновить путь" or ((db.detour or progress.visited) and "Вернуться" or "Начать"))
+    panel.pause:SetEnabled(not db.detour and (db.enabled or restedXP ~= nil))
     panel.map:SetEnabled(type(addon.ShowMapPoint) == "function" and mapTarget ~= nil and mapTarget.map ~= nil)
     panel.handins:SetEnabled(activities ~= nil)
     local ready = activities and activities.ReadyCount() or 0
@@ -418,61 +420,89 @@ local function matchRestedXPStep(steps, active, point)
     if pointCount == 1 then return atPoint end
 end
 
-local function syncRestedXP()
-    restedXP = nil
+local function matchingRestedXPRoute()
     local guide = RXP and RXP.currentGuide
-    local active = addon.CurrentRestedXPStep()
-    if not guide or not active or not guide.steps or guide.steps[active.index] ~= active then return end
+    if not guide then return end
     for key, entry in pairs(addon.routes) do
         local source = entry.restedXP
         if source and source.group == guide.group and source.name == guide.name then
-            cancelPlanning()
-            if key ~= db.route then
-                clearNavigation()
-                selectRoute(key)
-            end
-            local point = addon.RestedXPPoint(active)
-            local authored
-            local step
-            -- Both generated dungeon packages have one entry per source step.
-            if source.version and source.version == guide.version and #guide.steps == #entry.steps then
-                authored = active.index
-            else
-                authored = matchRestedXPStep(entry.steps, active, point)
-            end
-            if authored then
-                step = entry.steps[authored]
-                for index = 1, #entry.steps do
-                    if (order[index] or index) == authored then
-                        progress.index = index
-                        break
-                    end
-                end
-                progress.manual = false
-                progress.visited = true
-            else
-                step = { title = "Подсказка RestedXP", action = "info" }
-                for _, element in ipairs(active.elements or {}) do
-                    if element.textOnly and not element.skip and type(element.text) == "string" then
-                        step.note = element.text
-                        break
-                    end
-                end
-            end
-            restedXP = {
-                index = active.index, total = #guide.steps, authored = authored, point = point,
-                step = step,
-            }
-            return
+            return key, entry, guide
         end
+    end
+end
+
+local function syncRestedXP()
+    restedXP = nil
+    local key, entry, guide = matchingRestedXPRoute()
+    local active = addon.CurrentRestedXPStep()
+    if not key or not active or not guide.steps or guide.steps[active.index] ~= active then return end
+    cancelPlanning()
+    if key ~= db.route then
+        clearNavigation()
+        selectRoute(key)
+    end
+    local point = addon.RestedXPPoint(active)
+    local authored
+    local step
+    -- Both generated dungeon packages have one entry per source step.
+    local version = entry.restedXP.version
+    if version and version == guide.version and #guide.steps == #entry.steps then
+        authored = active.index
+    else
+        authored = matchRestedXPStep(entry.steps, active, point)
+    end
+    if authored then
+        step = entry.steps[authored]
+        for index = 1, #entry.steps do
+            if (order[index] or index) == authored then
+                progress.index = index
+                break
+            end
+        end
+        progress.manual = false
+        progress.visited = true
+    else
+        step = { title = "Подсказка RestedXP", action = "info" }
+        for _, element in ipairs(active.elements or {}) do
+            if element.textOnly and not element.skip and type(element.text) == "string" then
+                step.note = element.text
+                break
+            end
+        end
+    end
+    restedXP = {
+        index = active.index, total = #guide.steps, authored = authored, point = point,
+        step = step,
+    }
+end
+
+local function setRestedXPShown(shown)
+    if InCombatLockdown and InCombatLockdown() then return end
+    local settings = RXP and RXP.settings
+    local profile = settings and settings.profile
+    if not profile or type(profile.showEnabled) ~= "boolean" or type(settings.ChatCommand) ~= "function" then return end
+    -- In 4.11.40 both commands toggle the frames. Check the current state first.
+    if profile.showEnabled == shown then return true end
+    settings.ChatCommand(shown and "show" or "hide")
+    return profile.showEnabled == shown, true
+end
+
+local function pauseRestedXP(state)
+    if matchingRestedXPRoute() ~= db.route then return end
+    local hidden, changed = setRestedXPShown(false)
+    if hidden and changed then db.restoreRestedXP = true end
+    local api = pathAPI()
+    if api and type(api.Cancel) == "function" and state and state.owner == RESTED_XP then
+        api.Cancel(RESTED_XP)
     end
 end
 
 refresh = function(force)
     if not db then return end
-    syncRestedXP()
+    if not db.detour then syncRestedXP() end
     local state = pathState()
-    local followsRestedXP = restedXP and state and state.owner == "RestedXP"
+    if db.detour then pauseRestedXP(state) end
+    local followsRestedXP = restedXP and state and state.owner == RESTED_XP
     local otherRoute = state and (state.busy or state.owner) and state.owner ~= OWNER and not followsRestedXP
     if db.enabled and otherRoute and not force then
         cancelPlanning()
@@ -528,14 +558,20 @@ end
 
 local function suspendGuide()
     cancelPlanning()
-    clearNavigation()
+    local state = pathState()
+    clearNavigation(state and state.owner == OWNER)
     db.enabled = false
     pauseMessage = "Маршрут на паузе. Нажмите «Вернуться», чтобы продолжить."
 end
 
 local function pauseGuide()
+    if not db.detour then syncRestedXP() end
+    db.detour = true
+    resumeAfterCombat = nil
     suspendGuide()
+    pauseRestedXP(pathState())
     if activities then activities.Stop() end
+    if addon.ClearMapPoint then addon.ClearMapPoint() end
     panel:Hide()
     routeMenu:Hide()
 end
@@ -577,7 +613,22 @@ selectRoute = function(key)
 end
 
 local function resumeRoute(source)
+    if db.detour and InCombatLockdown and InCombatLockdown() then
+        resumeAfterCombat = source
+        routeMenu:Hide()
+        panel:Show()
+        pauseMessage = "Маршрут продолжится после боя."
+        refresh()
+        return
+    end
+    local returning = db.detour == true
+    db.detour, resumeAfterCombat = nil, nil
     if activities then activities.Stop() end
+    if db.restoreRestedXP and setRestedXPShown(true) then db.restoreRestedXP = nil end
+    if returning and matchingRestedXPRoute() == db.route then
+        local api = pathAPI()
+        if api and type(api.ResumeRestedXP) == "function" then api.ResumeRestedXP() end
+    end
     db.enabled = true
     progress.visited = true
     if not restedXP and progress.planned[progress.index] == true then progress.planned[progress.index] = nil end
@@ -700,7 +751,7 @@ local function makePanel()
         end
     end)
     panel.previous = button(panel, "Назад", 92, "BOTTOMLEFT", 18, 18, function()
-        if restedXP then return end
+        if db.detour or restedXP then return end
         cancelPlanning()
         progress.index = math.max(1, progress.index - 1)
         progress.manual = true
@@ -708,7 +759,7 @@ local function makePanel()
         refresh()
     end)
     panel.next = button(panel, "Дальше", 92, "BOTTOMLEFT", 116, 18, function()
-        if restedXP then return end
+        if db.detour or restedXP then return end
         cancelPlanning()
         progress.index = math.min(#route.steps + 1, progress.index + 1)
         progress.manual = false
@@ -926,8 +977,8 @@ events:SetScript("OnEvent", function(_, event, first, second)
             if entry then migrateRouteProgress(entry, saved) end
         end
         selectRoute(key)
-        db.enabled = db.enabled == true
-        if not db.enabled and progress.visited then pauseMessage = "Маршрут на паузе." end
+        db.enabled = db.enabled == true and not db.detour
+        if not db.enabled and (db.detour or progress.visited) then pauseMessage = "Маршрут на паузе." end
         makePanel()
         makeRouteMenu()
         makeMinimapButton()
@@ -976,6 +1027,7 @@ events:SetScript("OnEvent", function(_, event, first, second)
         refresh()
     else
         if event == "PLAYER_ENTERING_WORLD" then makeRestedXPMapButton() end
+        if event == "PLAYER_REGEN_ENABLED" and resumeAfterCombat then resumeRoute(resumeAfterCombat) end
         if event == "QUEST_TURNED_IN" and type(first) == "number" then
             justTurnedIn[first] = true
         elseif event == "QUEST_ACCEPTED" and type(second) == "number" then

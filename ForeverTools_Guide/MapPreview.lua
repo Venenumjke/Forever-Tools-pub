@@ -8,6 +8,8 @@ local function hideMarker()
     if marker then marker:Hide() end
 end
 
+addon.ClearMapPoint = hideMarker
+
 local function updateMarker()
     if not marker or not preview then return end
     if WorldMapFrame:GetMapID() ~= preview.map then
