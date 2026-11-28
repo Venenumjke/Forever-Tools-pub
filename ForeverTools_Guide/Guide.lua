@@ -8,6 +8,8 @@ local progress
 local order
 local panel
 local routeMenu
+local activities
+local mapTarget
 local destination
 local destinationTitle
 local navigationMessage = ""
@@ -129,8 +131,9 @@ local function clientWaypoint(step, state)
     end
 end
 
-local function describeStep(step, state)
+local function describeStep(step, state, previous)
     if not step then return "Маршрут завершён", "", nil end
+    previous = previous or earlierStep
     local start = step.action == "accept"
     local finish = step.action == "turnin"
     local goal = step.action == "complete"
@@ -140,7 +143,7 @@ local function describeStep(step, state)
         return "Возьмите задание", "", step
     end
     if (finish or goal or step.requiresQuest) and not state.active then
-        local pickup = earlierStep(step.questID, "accept")
+        local pickup = previous(step.questID, "accept")
         return "Сначала возьмите задание", "", pickup, pickup and pickup.note or "Задания нет в журнале."
     end
     if finish and state.ready then
@@ -154,7 +157,7 @@ local function describeStep(step, state)
             text = ("%d/%d"):format(objective.numFulfilled or 0, objective.numRequired)
         end
         if finish then
-            local earlier = index and earlierStep(step.questID, "complete", index)
+            local earlier = index and previous(step.questID, "complete", index)
             return "Сначала завершите цели задания", text, earlier, earlier and earlier.note or "Сверьте оставшиеся цели в журнале."
         end
         return "Выполните цель задания", text, step.map and step or clientWaypoint(step, state)
@@ -180,12 +183,14 @@ local function updatePanel(step, status, objective, note)
         panel.action:SetText(status)
         panel.note:SetText(note or step.note)
         panel.objective:SetText(objective)
+        panel.landmark:SetText(step.landmark or "")
     else
         panel.progress:SetText("Маршрут завершён")
         panel.heading:SetText("")
         panel.action:SetText("")
         panel.note:SetText("")
         panel.objective:SetText("")
+        panel.landmark:SetText("")
     end
     panel.status:SetText(pauseMessage or navigationMessage)
     panel.previous:SetEnabled(progress.index > 1)
@@ -193,6 +198,11 @@ local function updatePanel(step, status, objective, note)
     panel.navigate:SetEnabled(step ~= nil)
     panel.navigate:SetText(db.enabled and "Обновить путь" or (progress.visited and "Вернуться" or "Начать"))
     panel.pause:SetEnabled(db.enabled)
+    panel.map:SetEnabled(type(addon.ShowMapPoint) == "function" and mapTarget ~= nil and mapTarget.map ~= nil)
+    panel.handins:SetEnabled(activities ~= nil)
+    local ready = activities and activities.ReadyCount() or 0
+    panel.handins:SetText(ready > 0 and ("Сдачи · %d"):format(ready) or "Готовые сдачи")
+    panel.shared:SetEnabled(activities ~= nil)
 end
 
 local function navigate(step, target, state, force)
@@ -208,7 +218,8 @@ local function navigate(step, target, state, force)
         return
     end
     local action = target.action or step.action
-    local kind = action == "accept" and "pickup" or (action == "turnin" and "turnin" or "objective")
+    local kind = target.entrance and "dungeon" or
+        (action == "accept" and "pickup" or (action == "turnin" and "turnin" or "objective"))
     local title = target.title or step.title
     if action == "accept" then title = "Взять: " .. title end
     if action == "turnin" then title = "Сдать: " .. title end
@@ -316,6 +327,7 @@ refresh = function(force)
     end
     local step = currentStep()
     local action, objective, target, note = describeStep(step, questState(step and step.questID))
+    mapTarget = step and (step.map and step or target)
     if db.enabled then
         if stopPlanning then
             navigationMessage = "Подбираем порядок ближайших остановок…"
@@ -332,14 +344,20 @@ local function queueRefresh()
     C_Timer.After(.2, function()
         refreshQueued = false
         refresh()
+        if activities then activities.Refresh() end
     end)
 end
 
-local function pauseGuide()
+local function suspendGuide()
     cancelPlanning()
     clearNavigation()
     db.enabled = false
     pauseMessage = "Маршрут на паузе. Нажмите «Вернуться», чтобы продолжить."
+end
+
+local function pauseGuide()
+    suspendGuide()
+    if activities then activities.Stop() end
     panel:Hide()
     routeMenu:Hide()
 end
@@ -380,6 +398,7 @@ local function selectRoute(key)
 end
 
 local function resumeRoute(source)
+    if activities then activities.Stop() end
     db.enabled = true
     progress.visited = true
     if progress.planned[progress.index] == true then progress.planned[progress.index] = nil end
@@ -464,7 +483,7 @@ local function showGuide()
 end
 
 local function makePanel()
-    panel = makeWindow("ForeverToolsGuideFrame", 266)
+    panel = makeWindow("ForeverToolsGuideFrame", 324)
     panel.title = label(panel, "GameFontNormalLarge", 414, 18, -15)
     panel.progress = label(panel, "GameFontHighlightSmall", 524, 18, -42)
     panel.heading = label(panel, "GameFontNormal", 524, 18, -64)
@@ -472,12 +491,23 @@ local function makePanel()
     panel.note = label(panel, "GameFontHighlightSmall", 524, 18, -111)
     panel.objective = label(panel, "GameFontHighlight", 524, 18, -160)
     panel.objective:SetTextColor(.65, 1, .68)
+    panel.landmark = label(panel, "GameFontNormalSmall", 524, 18, -186)
     panel.status = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    panel.status:SetPoint("BOTTOMLEFT", 18, 50)
+    panel.status:SetPoint("BOTTOMLEFT", 18, 80)
     panel.status:SetWidth(524)
     panel.status:SetJustifyH("LEFT")
 
     button(panel, "Маршруты", 104, "TOPRIGHT", -18, -12, showRouteMenu)
+    panel.map = button(panel, "Показать на карте", 146, "BOTTOMLEFT", 18, 46, function()
+        local ok, message = addon.ShowMapPoint(mapTarget)
+        if not ok then panel.status:SetText(message) end
+    end)
+    panel.handins = button(panel, "Готовые сдачи", 124, "BOTTOMLEFT", 170, 46, function()
+        if activities then activities.Handins() end
+    end)
+    panel.shared = button(panel, "Общая цель", 124, "BOTTOMLEFT", 300, 46, function()
+        if activities then activities.Shared(db.route, order[progress.index] or progress.index) end
+    end)
     panel.previous = button(panel, "Назад", 92, "BOTTOMLEFT", 18, 18, function()
         cancelPlanning()
         progress.index = math.max(1, progress.index - 1)
@@ -532,6 +562,46 @@ local function toggleRouteMenu()
     else
         showRouteMenu()
     end
+end
+
+local function showRestedXPMap()
+    if not addon.ShowRestedXPPoint then return end
+    local ok, message = addon.ShowRestedXPPoint()
+    if not ok then print("Forever Tools: " .. message) end
+end
+
+local function makeRestedXPMapButton()
+    if not RXPFrame or not addon.ShowRestedXPPoint then return end
+    local themed = RXPV2GuideWindow and RXPV2GuideWindow.frame
+    local anchor = themed and themed:IsShown() and themed or RXPFrame
+    local control = _G.ForeverToolsGuideRestedXPMap
+    if not control then
+        control = CreateFrame("Button", "ForeverToolsGuideRestedXPMap", anchor, "UIPanelButtonTemplate")
+        control:SetSize(140, 22)
+        control:SetFrameStrata("MEDIUM")
+        control:SetClampedToScreen(true)
+        control:SetText("Показать на карте")
+        control:SetScript("OnClick", showRestedXPMap)
+    elseif control.anchor == anchor then
+        return
+    else
+        control:SetParent(anchor)
+    end
+    control.anchor = anchor
+    control:ClearAllPoints()
+    control:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 6, 0)
+end
+
+local function sharedTarget(goal, state)
+    local function previous(questID, action, objective)
+        local steps = addon.routes[goal.route].steps
+        for index = goal.index - 1, 1, -1 do
+            local step = steps[index]
+            if step.questID == questID and step.action == action and step.objective == objective then return step end
+        end
+    end
+    local _, _, target = describeStep(goal.step, state, previous)
+    return target
 end
 
 local function makeMinimapButton()
@@ -637,6 +707,18 @@ events:SetScript("OnEvent", function(_, event, first, second)
         makePanel()
         makeRouteMenu()
         makeMinimapButton()
+        makeRestedXPMapButton()
+        if addon.CreateActivities then
+            activities = addon.CreateActivities({
+                window = makeWindow, label = label, button = button, api = pathAPI,
+                questState = questState, questDone = questDone, sharedTarget = sharedTarget,
+                pauseGuide = function()
+                    suspendGuide()
+                    panel:Hide()
+                    routeMenu:Hide()
+                end,
+            })
+        end
         if db.enabled then panel:Show() end
         events:RegisterEvent("QUEST_ACCEPTED")
         events:RegisterEvent("QUEST_TURNED_IN")
@@ -650,6 +732,7 @@ events:SetScript("OnEvent", function(_, event, first, second)
         if api and type(api.Subscribe) == "function" then
             api.Subscribe(function(changes)
                 if changes.stop or changes.started or changes.changed or changes.ended or changes.replan then
+                    makeRestedXPMapButton()
                     refreshSource = "SPF_change"
                     queueRefresh()
                 end
@@ -657,6 +740,7 @@ events:SetScript("OnEvent", function(_, event, first, second)
         end
         refresh()
     else
+        if event == "PLAYER_ENTERING_WORLD" then makeRestedXPMapButton() end
         if event == "QUEST_TURNED_IN" and type(first) == "number" then
             justTurnedIn[first] = true
         elseif event == "QUEST_ACCEPTED" and type(second) == "number" then
@@ -679,6 +763,12 @@ SlashCmdList.FOREVERTOOLSGUIDE = function(input)
         startRoute(selected, "route_command")
     elseif input == "menu" then
         showRouteMenu()
+    elseif input == "rxpmap" then
+        showRestedXPMap()
+    elseif input == "handins" and activities then
+        activities.Handins()
+    elseif input == "shared" and activities then
+        activities.Shared(db.route, order[progress.index] or progress.index)
     elseif input == "list" then
         for _, key in ipairs(addon.routeOrder) do
             print(("Forever Tools: %s — %s"):format(key, addon.routes[key].title))
