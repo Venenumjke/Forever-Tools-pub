@@ -34,6 +34,7 @@ addon.mapIDs = {
 addon.routeOrder[#addon.routeOrder + 1] = "SunkenTemple"
 addon.routes["SunkenTemple"] = {
     title = "50–60 Храм Атал'Хаккара",
+    restedXP = { group = "Forever Tools Dungeons (A)", name = "50-60 Sunken Temple quests", version = 1 },
     faction = "Alliance",
     minLevel = 50,
     visits = { [10] = 11, [55] = 58 },
@@ -102,6 +103,7 @@ addon.routes["SunkenTemple"] = {
 addon.routeOrder[#addon.routeOrder + 1] = "BlackrockDepths"
 addon.routes["BlackrockDepths"] = {
     title = "52–60 Глубины Черной горы",
+    restedXP = { group = "Forever Tools Dungeons (A)", name = "52-60 Blackrock Depths quests", version = 1 },
     faction = "Alliance",
     minLevel = 52,
     visits = { [62] = 65, [91] = 94, [95] = 96 },
@@ -227,6 +229,7 @@ addon.routes["BlackrockDepths"] = {
 addon.routeOrder[#addon.routeOrder + 1] = "BlackmawHold"
 addon.routes["BlackmawHold"] = {
     title = "55–60 Логово Черночревов",
+    restedXP = { group = "Forever Tools Dungeons (A)", name = "55-60 Blackmaw Hold quests", version = 1 },
     faction = "Alliance",
     minLevel = 55,
     visits = { [4] = 7, [24] = 26 },
@@ -263,6 +266,7 @@ addon.routes["BlackmawHold"] = {
 addon.routeOrder[#addon.routeOrder + 1] = "LowerBlackrockSpire"
 addon.routes["LowerBlackrockSpire"] = {
     title = "55–60 Нижняя часть Черной горы",
+    restedXP = { group = "Forever Tools Dungeons (A)", name = "55-60 Lower Blackrock Spire quests", version = 1 },
     faction = "Alliance",
     minLevel = 55,
     visits = { [6] = 10, [34] = 39 },
@@ -319,6 +323,7 @@ addon.routes["LowerBlackrockSpire"] = {
 addon.routeOrder[#addon.routeOrder + 1] = "ShapersTerrace"
 addon.routes["ShapersTerrace"] = {
     title = "58–60 Терраса Творцов",
+    restedXP = { group = "Forever Tools Dungeons (A)", name = "58-60 Shapers Terrace quests", version = 1 },
     faction = "Alliance",
     minLevel = 58,
     steps = {
@@ -341,6 +346,7 @@ addon.routes["ShapersTerrace"] = {
 addon.routeOrder[#addon.routeOrder + 1] = "UpperBlackrockSpire"
 addon.routes["UpperBlackrockSpire"] = {
     title = "58–60 Верхняя часть Черной горы",
+    restedXP = { group = "Forever Tools Dungeons (A)", name = "58-60 Upper Blackrock Spire quests", version = 1 },
     faction = "Alliance",
     minLevel = 58,
     visits = { [15] = 17, [36] = 39 },
@@ -390,6 +396,7 @@ addon.routes["UpperBlackrockSpire"] = {
 addon.routeOrder[#addon.routeOrder + 1] = "DireMaulEast"
 addon.routes["DireMaulEast"] = {
     title = "58–60 Забытый город: восток",
+    restedXP = { group = "Forever Tools Dungeons (A)", name = "58-60 Dire Maul East quests", version = 1 },
     faction = "Alliance",
     minLevel = 58,
     visits = { [5] = 7, [14] = 16 },
@@ -416,6 +423,7 @@ addon.routes["DireMaulEast"] = {
 addon.routeOrder[#addon.routeOrder + 1] = "DireMaulWest"
 addon.routes["DireMaulWest"] = {
     title = "58–60 Забытый город: запад",
+    restedXP = { group = "Forever Tools Dungeons (A)", name = "58-60 Dire Maul West quests", version = 1 },
     faction = "Alliance",
     minLevel = 58,
     steps = {
@@ -436,6 +444,7 @@ addon.routes["DireMaulWest"] = {
 addon.routeOrder[#addon.routeOrder + 1] = "DireMaulNorth"
 addon.routes["DireMaulNorth"] = {
     title = "58–60 Забытый город: север",
+    restedXP = { group = "Forever Tools Dungeons (A)", name = "58-60 Dire Maul North quests", version = 1 },
     faction = "Alliance",
     minLevel = 58,
     steps = {
@@ -465,6 +474,7 @@ addon.routes["DireMaulNorth"] = {
 addon.routeOrder[#addon.routeOrder + 1] = "Scholomance"
 addon.routes["Scholomance"] = {
     title = "58–60 Некроситет",
+    restedXP = { group = "Forever Tools Dungeons (A)", name = "58-60 Scholomance quests", version = 1 },
     faction = "Alliance",
     minLevel = 58,
     visits = { [24] = 27 },
@@ -546,6 +556,7 @@ addon.routes["Scholomance"] = {
 addon.routeOrder[#addon.routeOrder + 1] = "StratholmeLive"
 addon.routes["StratholmeLive"] = {
     title = "58–60 Стратхольм: живая часть",
+    restedXP = { group = "Forever Tools Dungeons (A)", name = "58-60 Stratholme Live quests", version = 1 },
     faction = "Alliance",
     minLevel = 58,
     visits = { [1] = 6, [38] = 41 },
@@ -601,6 +612,7 @@ addon.routes["StratholmeLive"] = {
 addon.routeOrder[#addon.routeOrder + 1] = "StratholmeUndead"
 addon.routes["StratholmeUndead"] = {
     title = "58–60 Стратхольм: нежить",
+    restedXP = { group = "Forever Tools Dungeons (A)", name = "58-60 Stratholme Undead quests", version = 1 },
     faction = "Alliance",
     minLevel = 58,
     visits = { [2] = 4 },

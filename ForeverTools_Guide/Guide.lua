@@ -16,6 +16,8 @@ local navigationMessage = ""
 local pauseMessage
 local stopPlanning
 local refresh
+local selectRoute
+local restedXP
 local refreshQueued = false
 local transitions = {}
 local refreshSource = "PLAYER_LOGIN"
@@ -89,6 +91,7 @@ local function stepAt(index)
 end
 
 local function currentStep()
+    if restedXP then return restedXP.step end
     return stepAt(progress.index)
 end
 
@@ -178,7 +181,11 @@ local function updatePanel(step, status, objective, note)
     if not panel then return end
     panel.title:SetText(route.title)
     if step then
-        panel.progress:SetText(("Шаг %d из %d"):format(progress.index, #route.steps))
+        if restedXP then
+            panel.progress:SetText(("Шаг %d из %d · RestedXP"):format(restedXP.index, restedXP.total))
+        else
+            panel.progress:SetText(("Шаг %d из %d"):format(progress.index, #route.steps))
+        end
         panel.heading:SetText(step.title)
         panel.action:SetText(status)
         panel.note:SetText(note or step.note)
@@ -193,8 +200,8 @@ local function updatePanel(step, status, objective, note)
         panel.landmark:SetText("")
     end
     panel.status:SetText(pauseMessage or navigationMessage)
-    panel.previous:SetEnabled(progress.index > 1)
-    panel.next:SetEnabled(step ~= nil)
+    panel.previous:SetEnabled(not restedXP and progress.index > 1)
+    panel.next:SetEnabled(not restedXP and step ~= nil)
     panel.navigate:SetEnabled(step ~= nil)
     panel.navigate:SetText(db.enabled and "Обновить путь" or (progress.visited and "Вернуться" or "Начать"))
     panel.pause:SetEnabled(db.enabled)
@@ -202,7 +209,7 @@ local function updatePanel(step, status, objective, note)
     panel.handins:SetEnabled(activities ~= nil)
     local ready = activities and activities.ReadyCount() or 0
     panel.handins:SetText(ready > 0 and ("Сдачи · %d"):format(ready) or "Готовые сдачи")
-    panel.shared:SetEnabled(activities ~= nil)
+    panel.shared:SetEnabled(activities ~= nil and (not restedXP or restedXP.authored ~= nil))
 end
 
 local function navigate(step, target, state, force)
@@ -301,17 +308,101 @@ local function planCurrentVisits()
     return stopPlanning ~= nil
 end
 
+local questActions = { accept = true, complete = true, turnin = true }
+
+local function matchRestedXPStep(steps, active, point)
+    local only, atPoint, count, pointCount = nil, nil, 0, 0
+    local actions = {}
+    for _, element in ipairs(active.elements or {}) do
+        if not element.skip and questActions[element.tag] and element.questId then
+            actions[#actions + 1] = element
+        end
+    end
+    for index, step in ipairs(steps) do
+        local samePoint = point and step.map == point.map and
+            math.abs(step.x - point.x) < .000001 and math.abs(step.y - point.y) < .000001
+        local match = #actions == 0 and samePoint and step.action == "info"
+        for _, element in ipairs(actions) do
+            if step.action == element.tag and step.questID == tonumber(element.questId) and
+               (not step.objective or step.objective == tonumber(element.obj)) then
+                match = true
+                break
+            end
+        end
+        if match then
+            only, count = index, count + 1
+            if samePoint then
+                atPoint, pointCount = index, pointCount + 1
+            end
+        end
+    end
+    if count == 1 then return only end
+    if pointCount == 1 then return atPoint end
+end
+
+local function syncRestedXP()
+    restedXP = nil
+    local guide = RXP and RXP.currentGuide
+    local active = addon.CurrentRestedXPStep()
+    if not guide or not active or not guide.steps or guide.steps[active.index] ~= active then return end
+    for key, entry in pairs(addon.routes) do
+        local source = entry.restedXP
+        if source and source.group == guide.group and source.name == guide.name then
+            cancelPlanning()
+            if key ~= db.route then
+                clearNavigation()
+                selectRoute(key)
+            end
+            local point = addon.RestedXPPoint(active)
+            local authored
+            local step
+            -- Both generated dungeon packages have one entry per source step.
+            if source.version and source.version == guide.version and #guide.steps == #entry.steps then
+                authored = active.index
+            else
+                authored = matchRestedXPStep(entry.steps, active, point)
+            end
+            if authored then
+                step = entry.steps[authored]
+                for index = 1, #entry.steps do
+                    if (order[index] or index) == authored then
+                        progress.index = index
+                        break
+                    end
+                end
+                progress.manual = false
+                progress.visited = true
+            else
+                step = { title = "Подсказка RestedXP", action = "info" }
+                for _, element in ipairs(active.elements or {}) do
+                    if element.textOnly and not element.skip and type(element.text) == "string" then
+                        step.note = element.text
+                        break
+                    end
+                end
+            end
+            restedXP = {
+                index = active.index, total = #guide.steps, authored = authored, point = point,
+                step = step,
+            }
+            return
+        end
+    end
+end
+
 refresh = function(force)
     if not db then return end
+    syncRestedXP()
     local state = pathState()
-    local otherRoute = state and (state.busy or state.owner) and state.owner ~= OWNER
+    local followsRestedXP = restedXP and state and state.owner == "RestedXP"
+    local otherRoute = state and (state.busy or state.owner) and state.owner ~= OWNER and not followsRestedXP
     if db.enabled and otherRoute and not force then
         cancelPlanning()
         destination, destinationTitle = nil, nil
         db.enabled = false
         pauseMessage = "Маршрут на паузе: Shortest Path ведёт другую цель. Нажмите «Вернуться»."
     end
-    if db.enabled and not progress.manual then
+    if db.enabled and not progress.manual and not restedXP then
         while not stopPlanning and currentStep() do
             -- An explicit restart may replace other guidance now. Planning is
             -- deferred in that case so the callback never takes it over later.
@@ -326,10 +417,19 @@ refresh = function(force)
         end
     end
     local step = currentStep()
-    local action, objective, target, note = describeStep(step, questState(step and step.questID))
-    mapTarget = step and (step.map and step or target)
+    local quest = questState(step and step.questID)
+    local action, objective, target, note = describeStep(step, quest)
+    if restedXP then
+        if step.action == "info" then action = "Следуйте подсказке RestedXP" end
+        target = restedXP.point or (step.map and step) or clientWaypoint(step, quest)
+        note = step.note
+    end
+    mapTarget = (restedXP and target) or (step and (step.map and step or target))
     if db.enabled then
-        if stopPlanning then
+        if followsRestedXP then
+            clearNavigation()
+            navigationMessage = "Путь к шагу RestedXP ведёт Shortest Path."
+        elseif stopPlanning then
             navigationMessage = "Подбираем порядок ближайших остановок…"
         else
             navigate(step, target, state, force)
@@ -362,7 +462,7 @@ local function pauseGuide()
     routeMenu:Hide()
 end
 
-local function selectRoute(key)
+selectRoute = function(key)
     route, db.route = addon.routes[key], key
     progress = db.routes[key]
     if type(progress) ~= "table" then
@@ -401,7 +501,7 @@ local function resumeRoute(source)
     if activities then activities.Stop() end
     db.enabled = true
     progress.visited = true
-    if progress.planned[progress.index] == true then progress.planned[progress.index] = nil end
+    if not restedXP and progress.planned[progress.index] == true then progress.planned[progress.index] = nil end
     pauseMessage = nil
     refreshSource = source
     routeMenu:Hide()
@@ -410,6 +510,14 @@ local function resumeRoute(source)
 end
 
 local function startRoute(key, source)
+    syncRestedXP()
+    if restedXP and key ~= db.route then
+        routeMenu:Hide()
+        panel:Show()
+        refresh()
+        panel.status:SetText("Выберите другой маршрут в RestedXP.")
+        return
+    end
     cancelPlanning()
     clearNavigation()
     selectRoute(key)
@@ -463,7 +571,9 @@ local function showRouteMenu()
         local step = saved and saved.index
         local started = saved and saved.visited
         local done = started and step and step > #entry.steps
-        if done then
+        if restedXP and key == db.route then
+            row.progress:SetText(("%d / %d · RestedXP"):format(restedXP.index, restedXP.total))
+        elseif done then
             row.progress:SetText("Пройден")
         elseif started and step then
             row.progress:SetText(("%d / %d"):format(step, #entry.steps))
@@ -506,9 +616,12 @@ local function makePanel()
         if activities then activities.Handins() end
     end)
     panel.shared = button(panel, "Общая цель", 124, "BOTTOMLEFT", 300, 46, function()
-        if activities then activities.Shared(db.route, order[progress.index] or progress.index) end
+        if activities and (not restedXP or restedXP.authored) then
+            activities.Shared(db.route, order[progress.index] or progress.index)
+        end
     end)
     panel.previous = button(panel, "Назад", 92, "BOTTOMLEFT", 18, 18, function()
+        if restedXP then return end
         cancelPlanning()
         progress.index = math.max(1, progress.index - 1)
         progress.manual = true
@@ -516,6 +629,7 @@ local function makePanel()
         refresh()
     end)
     panel.next = button(panel, "Дальше", 92, "BOTTOMLEFT", 116, 18, function()
+        if restedXP then return end
         cancelPlanning()
         progress.index = math.min(#route.steps + 1, progress.index + 1)
         progress.manual = false
@@ -754,6 +868,16 @@ events:SetScript("OnEvent", function(_, event, first, second)
         events:RegisterEvent("ZONE_CHANGED_NEW_AREA")
         events:RegisterEvent("PLAYER_REGEN_ENABLED")
         events:RegisterEvent("PLAYER_LEVEL_UP")
+        local messages = RXP and LibStub and LibStub("AceEvent-3.0", true)
+        if messages then
+            local function restedXPChanged(eventName)
+                refreshSource = eventName
+                queueRefresh()
+            end
+            messages.RegisterMessage(events, "RXP_STEP_ACTIVATED", restedXPChanged)
+            messages.RegisterMessage(events, "RXP_STEP_DEACTIVATED", restedXPChanged)
+            messages.RegisterMessage(events, "RXP_GUIDE_LOADED", restedXPChanged)
+        end
         local api = pathAPI()
         if api and type(api.Subscribe) == "function" then
             api.Subscribe(function(changes)
@@ -794,7 +918,9 @@ SlashCmdList.FOREVERTOOLSGUIDE = function(input)
     elseif input == "handins" and activities then
         activities.Handins()
     elseif input == "shared" and activities then
-        activities.Shared(db.route, order[progress.index] or progress.index)
+        if not restedXP or restedXP.authored then
+            activities.Shared(db.route, order[progress.index] or progress.index)
+        end
     elseif input == "list" then
         for _, key in ipairs(addon.routeOrder) do
             print(("Forever Tools: %s — %s"):format(key, addon.routes[key].title))
@@ -811,6 +937,11 @@ SlashCmdList.FOREVERTOOLSGUIDE = function(input)
             print("Forever Tools: " .. transitions[index])
         end
     elseif input == "reset" then
+        syncRestedXP()
+        if restedXP then
+            print("Forever Tools: текущий шаг меняется в RestedXP.")
+            return
+        end
         cancelPlanning()
         clearNavigation()
         db.routes[db.route] = nil

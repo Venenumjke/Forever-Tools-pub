@@ -75,7 +75,7 @@ end
 
 -- RXPGuides 4.11 exports the displayed steps on RXPFrame. Read the main
 -- active card, even when its arrow is unavailable or another route owns SPF.
-local function currentRestedXPStep()
+function addon.CurrentRestedXPStep()
     local steps = RXPFrame and RXPFrame.activeSteps
     if type(steps) ~= "table" then return end
     for index = #steps, 1, -1 do
@@ -98,22 +98,27 @@ local function restedXPPoint(element)
     return { map = map, x = x / 100, y = y / 100 }
 end
 
-function addon.ShowRestedXPPoint()
-    local step = currentRestedXPStep()
-    if not step then return false, "Откройте текущий шаг RestedXP." end
+function addon.RestedXPPoint(step)
     local arrow = RXPG_ARROW and RXPG_ARROW.element
     if type(arrow) == "table" and arrow.step == step then
         local point = restedXPPoint(arrow)
-        if point then return addon.ShowMapPoint(point) end
+        if point then return point end
     end
     local firstPoint
     for _, element in ipairs(type(step.elements) == "table" and step.elements or {}) do
         local point = restedXPPoint(element)
         if point then
-            if element.tag == "goto" and not element.lowPrio then return addon.ShowMapPoint(point) end
+            if element.tag == "goto" and not element.lowPrio then return point end
             firstPoint = firstPoint or point
         end
     end
-    if firstPoint then return addon.ShowMapPoint(firstPoint) end
+    return firstPoint
+end
+
+function addon.ShowRestedXPPoint()
+    local step = addon.CurrentRestedXPStep()
+    if not step then return false, "Откройте текущий шаг RestedXP." end
+    local point = addon.RestedXPPoint(step)
+    if point then return addon.ShowMapPoint(point) end
     return false, "У текущего шага RestedXP нет точки на карте."
 end

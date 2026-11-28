@@ -10,6 +10,7 @@ addon.routeOrder = addon.routeOrder or {}
 addon.routeOrder[#addon.routeOrder + 1] = "alcaz"
 addon.routes.alcaz = {
         title = "48–53 Тюрьма Алькац",
+        restedXP = { group = "Forever Tools (A)", name = "48-53 Alcaz Prison Quests" },
         faction = "Alliance",
         minLevel = 48,
         visits = { [24] = 25 },
